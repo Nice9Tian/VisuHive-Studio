@@ -1,0 +1,753 @@
+diff --git a/packages/app/public/oc-theme-preload.js b/packages/app/public/oc-theme-preload.js
+index 1c1795d1..b72fa0a6 100644
+--- a/packages/app/public/oc-theme-preload.js
++++ b/packages/app/public/oc-theme-preload.js
+@@ -1,18 +1,30 @@
+ ;(function () {
++  var params = new URLSearchParams(location.search)
++  var embed = params.get("embed")
++  var skin = params.get("skin")
++  var queryTheme = params.get("theme")
++
++  if (embed === "yj-studio") document.documentElement.dataset.embed = "yj-studio"
++  if (skin === "studio") document.documentElement.dataset.skin = "studio"
++
+   var key = "opencode-theme-id"
+   var themeId = localStorage.getItem(key) || "oc-2"
+ 
+-  var scheme = localStorage.getItem("opencode-color-scheme") || "system"
++  var scheme =
++    queryTheme === "dark" || queryTheme === "light"
++      ? queryTheme
++      : localStorage.getItem("opencode-color-scheme") || "system"
+   var isDark = scheme === "dark" || (scheme === "system" && matchMedia("(prefers-color-scheme: dark)").matches)
+   var mode = isDark ? "dark" : "light"
+ 
+   document.documentElement.dataset.theme = themeId
+   document.documentElement.dataset.colorScheme = mode
+-  document.documentElement.style.backgroundColor = isDark ? "#080808" : "#fafafa"
++  var bg = skin === "studio" ? (isDark ? "#1b1a21" : "#f3f2f7") : isDark ? "#080808" : "#fafafa"
++  document.documentElement.style.backgroundColor = bg
+ 
+   // Update theme-color meta tag to match app color scheme
+   var metas = document.querySelectorAll("meta[name='theme-color']")
+-  if (metas.length > 0) metas[0].setAttribute("content", isDark ? "#080808" : "#fafafa")
++  if (metas.length > 0) metas[0].setAttribute("content", bg)
+ 
+   if (themeId === "oc-2") return
+ 
+diff --git a/packages/app/src/app.tsx b/packages/app/src/app.tsx
+index 4af7e15e..86aba67a 100644
+--- a/packages/app/src/app.tsx
++++ b/packages/app/src/app.tsx
+@@ -33,6 +33,7 @@ import { ErrorPage } from "@/shell/errors/error"
+ import { AppRoutes, File, preloadRoute } from "@/shell/routes/routes"
+ import { PluginRoot } from "@/runtime/plugin/root"
+ import { baseRouter } from "@/runtime/platform/base-path-router"
++import { EmbedThemeBridge } from "@/runtime/embed"
+ 
+ export { preloadRoute }
+ 
+@@ -78,6 +79,7 @@ export function AppBaseProviders(
+       <Title>OpenCode</Title>
+       <Font />
+       <ThemeProvider onThemeApplied={(mode, scheme) => props.onThemeApplied?.(mode, scheme)}>
++        <EmbedThemeBridge />
+         <LanguageProvider locale={props.locale} onNativeTranslations={props.onNativeTranslations}>
+           <UiI18nBridge>
+             <ErrorBoundary
+diff --git a/packages/app/src/entry.tsx b/packages/app/src/entry.tsx
+index f9a06a0f..753aacad 100644
+--- a/packages/app/src/entry.tsx
++++ b/packages/app/src/entry.tsx
+@@ -14,6 +14,9 @@ import zh from "@/runtime/i18n/zh"
+ import { authFromToken } from "@/runtime/server/api"
+ import pkg from "../package.json"
+ import { ServerConnection } from "@/runtime/server/registry"
++import { initEmbedMode } from "@/runtime/embed"
++
++initEmbedMode()
+ 
+ const getLocale = () => {
+   if (typeof navigator === "undefined") return "en" as const
+diff --git a/packages/app/src/index.css b/packages/app/src/index.css
+index 03ce8f53..445b57ca 100644
+--- a/packages/app/src/index.css
++++ b/packages/app/src/index.css
+@@ -2,6 +2,7 @@
+ @import "@opencode/session-ui/styles";
+ @import "@opencode/ui/styles/tokens";
+ @import "tw-animate-css";
++@import "./studio-skin.css";
+ 
+ /* Set on the timeline viewport and changed on every frame while the composer region grows. Neither inherits, so a change
+    restyles the viewport alone instead of every row inside it. */
+diff --git a/packages/app/src/runtime/embed.ts b/packages/app/src/runtime/embed.ts
+new file mode 100644
+index 00000000..c20f3e07
+--- /dev/null
++++ b/packages/app/src/runtime/embed.ts
+@@ -0,0 +1,145 @@
++import { onCleanup, onMount } from "solid-js"
++import { useTheme } from "@opencode/ui/theme/context"
++
++export const EMBED_ID = "yj-studio"
++export const STUDIO_SKIN_ID = "studio"
++const COLOR_SCHEME_KEY = "opencode-color-scheme"
++
++let initialized = false
++let embedActive = false
++let skinActive = false
++let initialTheme: "light" | "dark" | null = null
++let hotkeyGuardInstalled = false
++
++function readInitialParams() {
++  if (typeof window === "undefined" || typeof document === "undefined") return
++  const root = document.documentElement
++  const params = new URLSearchParams(window.location.search)
++
++  const embedParam = params.get("embed")
++  embedActive = embedParam === EMBED_ID || root.dataset.embed === EMBED_ID
++
++  const skinParam = params.get("skin")
++  skinActive = skinParam === STUDIO_SKIN_ID || root.dataset.skin === STUDIO_SKIN_ID
++
++  const themeParam = params.get("theme")
++  initialTheme = themeParam === "light" || themeParam === "dark" ? themeParam : null
++}
++
++export function isYjStudioEmbed(): boolean {
++  if (!initialized) initEmbedMode()
++  return embedActive
++}
++
++export function isStudioSkin(): boolean {
++  if (!initialized) initEmbedMode()
++  return skinActive
++}
++
++export function isBlockedEmbedShortcut(event: KeyboardEvent): boolean {
++  const key = typeof event.key === "string" ? event.key.toLowerCase() : ""
++  const code = typeof event.code === "string" ? event.code : ""
++  const ctrl = !!event.ctrlKey
++  const alt = !!event.altKey
++  const meta = !!event.metaKey
++  const shift = !!event.shiftKey
++  const mod = ctrl || meta
++
++  // Ctrl+Alt+R / Ctrl+Meta+R (review), T (terminal), P (open file)
++  if (ctrl && (alt || meta) && !shift) {
++    if (key === "r" || key === "t" || key === "p" || code === "KeyR" || code === "KeyT" || code === "KeyP") {
++      return true
++    }
++  }
++
++  // Ctrl+` (toggle bottom/side terminal)
++  if (ctrl && !alt && !meta && (key === "`" || code === "Backquote")) {
++    return true
++  }
++
++  // Mod+B / Mod+Shift+B (OpenCode sidebar / browse)
++  if (mod && !alt && (key === "b" || code === "KeyB")) {
++    return true
++  }
++
++  // Mod+Shift+F (global session search) & Mod+Shift+O (project switcher)
++  if (mod && shift && !alt && (key === "f" || key === "o" || code === "KeyF" || code === "KeyO")) {
++    return true
++  }
++
++  // Mod+Alt+W (close OpenCode session tab)
++  if (mod && alt && !shift && (key === "w" || code === "KeyW")) {
++    return true
++  }
++
++  return false
++}
++
++export function initEmbedMode() {
++  if (initialized) return
++  initialized = true
++  if (typeof window === "undefined" || typeof document === "undefined") return
++
++  readInitialParams()
++  const root = document.documentElement
++
++  if (embedActive) {
++    root.dataset.embed = EMBED_ID
++    if (!hotkeyGuardInstalled) {
++      hotkeyGuardInstalled = true
++      window.addEventListener(
++        "keydown",
++        (event) => {
++          if (isBlockedEmbedShortcut(event)) {
++            event.preventDefault()
++            event.stopImmediatePropagation()
++            event.stopPropagation()
++          }
++        },
++        true,
++      )
++    }
++  }
++
++  if (skinActive) {
++    root.dataset.skin = STUDIO_SKIN_ID
++  }
++
++  if (initialTheme) {
++    root.dataset.colorScheme = initialTheme
++    try {
++      window.localStorage.setItem(COLOR_SCHEME_KEY, initialTheme)
++    } catch {}
++  }
++}
++
++/**
++ * Syncs live theme changes posted from the same-origin VisuHive-Studio host
++ * (`{ type: "yj-studio:theme", theme: "light" | "dark" }`) into OpenCode's ThemeProvider.
++ */
++export function EmbedThemeBridge() {
++  const theme = useTheme()
++
++  onMount(() => {
++    if (!isYjStudioEmbed() && !isStudioSkin()) return
++
++    if (initialTheme && theme.colorScheme() !== initialTheme) {
++      theme.setColorScheme(initialTheme)
++    }
++
++    const onMessage = (event: MessageEvent) => {
++      if (event.origin !== window.location.origin) return
++      const data = event.data
++      if (!data || typeof data !== "object" || data.type !== "yj-studio:theme") return
++      const next = data.theme
++      if (next !== "light" && next !== "dark") return
++      document.documentElement.dataset.colorScheme = next
++      theme.setColorScheme(next)
++    }
++
++    window.addEventListener("message", onMessage)
++    onCleanup(() => window.removeEventListener("message", onMessage))
++  })
++
++  return null
++}
+diff --git a/packages/app/src/session/screen.tsx b/packages/app/src/session/screen.tsx
+index fa9b866d..857f3b50 100644
+--- a/packages/app/src/session/screen.tsx
++++ b/packages/app/src/session/screen.tsx
+@@ -43,6 +43,7 @@ import { TimelineSearchBar } from "./timeline/search-bar"
+ import { createTimelineQuote, TimelineQuote } from "./timeline/quote"
+ import { createTimelineQuoteHighlight } from "./timeline/quote-highlight"
+ import { ActiveSessionComposerRegion, createActiveSessionRegion } from "./composer/region"
++import { isYjStudioEmbed } from "@/runtime/embed"
+ import { SessionIdentityHeader, SessionLocation } from "./session-identity-header"
+ import { SessionHeaderDrag, windowDragEnabled } from "./header/drag-area"
+ import { usePlatform } from "@/runtime/platform/platform"
+@@ -302,7 +303,7 @@ function SessionScreenContent(props: {
+         <PluginLinks session={own()} active={active()}>
+           <MessageTimeline
+             active={active()}
+-            hideHeader={!isDesktop()}
++            hideHeader={isYjStudioEmbed() || !isDesktop()}
+             registerHeaderGap={registerHeaderGap}
+             session={source}
+             view={own()}
+@@ -318,25 +319,27 @@ function SessionScreenContent(props: {
+             onUserScroll={timeline.view.markUserScroll}
+             onHistoryScroll={timeline.view.onHistoryScroll}
+             centered={screen.centered()}
+-            reserveReviewToggle={!sideVisible()}
++            reserveReviewToggle={isYjStudioEmbed() ? false : !sideVisible()}
+             reviewToggle={
+-              <div
+-                data-slot="session-review-toggle"
+-                classList={{ invisible: toggleInPanel() }}
+-                onPointerDown={(event) => {
+-                  event.stopPropagation()
+-                  hideTimelineScrollbar()
+-                }}
+-                onClick={hideTimelineScrollbar}
+-              >
+-                <SessionReviewToggle
+-                  onToggle={region.toggle}
+-                  glyph={(fill) => {
+-                    sideGlyph = fill
+-                    paintSideGlyph(sideMotion.closed())
++              isYjStudioEmbed() ? undefined : (
++                <div
++                  data-slot="session-review-toggle"
++                  classList={{ invisible: toggleInPanel() }}
++                  onPointerDown={(event) => {
++                    event.stopPropagation()
++                    hideTimelineScrollbar()
+                   }}
+-                />
+-              </div>
++                  onClick={hideTimelineScrollbar}
++                >
++                  <SessionReviewToggle
++                    onToggle={region.toggle}
++                    glyph={(fill) => {
++                      sideGlyph = fill
++                      paintSideGlyph(sideMotion.closed())
++                    }}
++                  />
++                </div>
++              )
+             }
+             onContentResize={timeline.view.contentResized}
+             bottomInset={timeline.inset()}
+@@ -384,9 +387,9 @@ function SessionScreenContent(props: {
+         identity={session.layout.tabKey}
+       />
+       <TimelineQuote controller={quote} />
+-      <Show when={!isDesktop() && !!session.identity.params.id && !bottomMobileTabs()}>{mobileTabs()}</Show>
++      <Show when={!isYjStudioEmbed() && !isDesktop() && !!session.identity.params.id && !bottomMobileTabs()}>{mobileTabs()}</Show>
+       {/* Narrow screens hide the timeline header, so the session's location gets its own bar. */}
+-      <Show when={!isDesktop() && !!session.identity.params.id && mobileView() === "session"}>
++      <Show when={!isYjStudioEmbed() && !isDesktop() && !!session.identity.params.id && mobileView() === "session"}>
+         <div
+           data-slot="session-location-bar"
+           class="flex h-9 shrink-0 items-center border-b border-v2-border-border-base px-2"
+@@ -448,7 +451,7 @@ function SessionScreenContent(props: {
+             )}
+           </Match>
+           <Match when={session.identity.params.id}>
+-            <Show when={isDesktop() && !messagesReady()}>
++            <Show when={!isYjStudioEmbed() && isDesktop() && !messagesReady()}>
+               <SessionIdentityHeader sessionID={session.identity.params.id ?? ""} session={session.data.info()} />
+             </Show>
+             <Show when={messagesReady() && session.identity.params.id}>{timelineView()}</Show>
+@@ -472,7 +475,7 @@ function SessionScreenContent(props: {
+           )}
+         </Show>
+       </div>
+-      <Show when={!isDesktop() && !!session.identity.params.id && bottomMobileTabs()}>{mobileTabs()}</Show>
++      <Show when={!isYjStudioEmbed() && !isDesktop() && !!session.identity.params.id && bottomMobileTabs()}>{mobileTabs()}</Show>
+     </>
+   )
+ 
+@@ -501,7 +504,7 @@ function SessionScreenContent(props: {
+ 
+             {/* Hidden rather than unmounted: removing it makes the transcript frame the last child, and structural
+                 selectors in the transcript then restyle every element in it as the side panel starts to close. */}
+-            <div classList={{ hidden: !screen.panel.resizable() }} onPointerDown={(event) => screen.size.start(event)}>
++            <div classList={{ hidden: isYjStudioEmbed() || !screen.panel.resizable() }} onPointerDown={(event) => screen.size.start(event)}>
+               <ResizeHandle
+                 class="-end-1"
+                 direction="horizontal"
+@@ -517,7 +520,7 @@ function SessionScreenContent(props: {
+             </div>
+           </div>
+ 
+-          <Show when={sideMotion.mounted()}>
++          <Show when={!isYjStudioEmbed() && sideMotion.mounted()}>
+             <div
+               ref={sidePresence}
+               data-slot="session-side-panel-presence"
+@@ -563,7 +566,7 @@ function SessionScreenContent(props: {
+         </div>
+ 
+         {/* Hidden rather than unmounted while the user hides it, so its terminals keep their screens. */}
+-        <Show when={isDesktop() && !!session.identity.params.id && bottomTabs()}>
++        <Show when={!isYjStudioEmbed() && isDesktop() && !!session.identity.params.id && bottomTabs()}>
+           <div
+             data-slot="session-bottom-pane"
+             class="relative shrink-0 min-h-0"
+diff --git a/packages/app/src/shell/shell.tsx b/packages/app/src/shell/shell.tsx
+index f51f178c..772fed05 100644
+--- a/packages/app/src/shell/shell.tsx
++++ b/packages/app/src/shell/shell.tsx
+@@ -26,6 +26,7 @@ import {
+ import { createPanelMotion, guardClosingFocus, panelOpacity, setPanelResizing } from "@/shell/panel-motion"
+ import { createSidebarPeek } from "@/shell/sidebar-peek"
+ import { windowDragEnabled } from "@/session/header/drag-area"
++import { isYjStudioEmbed } from "@/runtime/embed"
+ 
+ type SidebarPose = { closed: number; peek: number | undefined }
+ 
+@@ -249,8 +250,9 @@ function MainShell(props: ParentProps) {
+       ),
+   })
+ 
++  const embed = isYjStudioEmbed()
+   command.register("sidebar", () =>
+-    verticalTabs()
++    !embed && verticalTabs()
+       ? [
+           {
+             ...sidebarToggleCommand,
+@@ -292,7 +294,7 @@ function MainShell(props: ParentProps) {
+       class="relative bg-v2-background-bg-deep flex-1 min-h-0 min-w-0 flex flex-col select-none [&_input]:select-text [&_textarea]:select-text [&_[contenteditable]]:select-text"
+       style={{
+         // Mobile panels only need clearance for their outer border.
+-        "--shell-inline-inset": mobile() ? "1px" : "8px",
++        "--shell-inline-inset": embed ? "0px" : mobile() ? "1px" : "8px",
+         "--session-header-inset-end": verticalTabs() ? "10px" : "12px",
+         "--sidebar-inset-start": "11px",
+         "--sidebar-inset-end": "3px",
+@@ -300,20 +302,26 @@ function MainShell(props: ParentProps) {
+           preferences.appearance.tabLayout() === "inbox" || organizedSidebar() ? "var(--shell-inline-inset)" : "0px",
+         // A bottom mobile titlebar leaves main's top edge to the safe area. Native Windows chrome supplies the gap;
+         // retain outer-outline clearance.
+-        "--shell-top-inset": bottomTitlebar()
++        "--shell-top-inset": embed
+           ? "0px"
+-          : platform.platform === "desktop" && platform.os === "windows"
+-            ? "1px"
+-            : "8px",
+-        "--shell-bottom-inset": bottomTitlebar()
+-          ? "8px"
+-          : "max(0px, calc(8px - var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px))))",
++          : bottomTitlebar()
++            ? "0px"
++            : platform.platform === "desktop" && platform.os === "windows"
++              ? "1px"
++              : "8px",
++        "--shell-bottom-inset": embed
++          ? "0px"
++          : bottomTitlebar()
++            ? "8px"
++            : "max(0px, calc(8px - var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px))))",
+       }}
+     >
+-      <Titlebar verticalTabs={verticalTabs() ? { mount: state.tabsMount } : undefined} />
++      <Show when={!embed}>
++        <Titlebar verticalTabs={verticalTabs() ? { mount: state.tabsMount } : undefined} />
++      </Show>
+       <div class="relative flex flex-1 min-h-0 min-w-0 flex-row">
+         {/* The empty inset above the panels moves the window, as the titlebar does. */}
+-        <Show when={dragInset()}>
++        <Show when={!embed && dragInset()}>
+           <div
+             data-slot="shell-drag-inset"
+             aria-hidden="true"
+@@ -321,7 +329,7 @@ function MainShell(props: ParentProps) {
+             data-tauri-drag-region
+           />
+         </Show>
+-        <Show when={verticalTabs()}>
++        <Show when={!embed && verticalTabs()}>
+           <aside
+             id="vertical-tabs-sidebar"
+             data-slot="vertical-tabs-sidebar"
+@@ -403,7 +411,9 @@ function MainShell(props: ParentProps) {
+             <Suspense>{props.children}</Suspense>
+           </PluginServerCover>
+         </main>
+-        <CollapsedSidebarToggle />
++        <Show when={!embed}>
++          <CollapsedSidebarToggle />
++        </Show>
+       </div>
+       {/* On touch devices the active composer moves its actions here: the bottom edge, or the top of the keyboard.
+           Last in order, so it stays below a bottom titlebar (also order-last, but earlier in the DOM). */}
+diff --git a/packages/app/src/studio-skin.css b/packages/app/src/studio-skin.css
+new file mode 100644
+index 00000000..eea8613e
+--- /dev/null
++++ b/packages/app/src/studio-skin.css
+@@ -0,0 +1,301 @@
++/* VisuHive-Studio Route A skin (`?skin=studio`) & native embed layout (`?embed=yj-studio`) */
++
++html[data-skin="studio"] {
++  color-scheme: light;
++
++  /* ── OpenCode v2 tokens (studio-light) ── */
++  --v2-background-bg-deep: #e6e5eb;
++  --v2-background-bg-base: #f3f2f7;
++  --v2-background-bg-layer-01: #ffffff;
++  --v2-background-bg-layer-02: #eae9f0;
++  --v2-background-bg-layer-03: #e6e5eb;
++  --v2-background-bg-layer-04: #d3d1db;
++  --v2-background-bg-inverse: #1b1a21;
++  --v2-background-bg-contrast: #1b1a21;
++  --v2-background-bg-icon-button-contrast: #0e7a85;
++  --v2-background-bg-button-neutral: #ffffff;
++  --v2-background-bg-accent: #0e7a85;
++  --v2-background-bg-code-path: rgba(14, 122, 133, 0.12);
++
++  --v2-text-text-base: #1b1a21;
++  --v2-text-text-muted: #5d5b68;
++  --v2-text-text-faint: #848292;
++  --v2-text-text-inverse: #ffffff;
++  --v2-text-text-contrast: #ffffff;
++  --v2-text-text-accent: #0e7a85;
++  --v2-text-text-accent-hover: #705ff3;
++  --v2-text-text-code-accent: #0e7a85;
++  --v2-text-text-code-path: #0e7a85;
++
++  --v2-icon-icon-base: #5d5b68;
++  --v2-icon-icon-muted: #848292;
++  --v2-icon-icon-faint: #c2c0cd;
++  --v2-icon-icon-inverse: #ffffff;
++  --v2-icon-icon-contrast: #ffffff;
++  --v2-icon-icon-accent: #0e7a85;
++  --v2-icon-icon-accent-hover: #705ff3;
++
++  --v2-border-border-muted: rgba(27, 26, 33, 0.08);
++  --v2-border-border-base: #d3d1db;
++  --v2-border-border-strong: #c2c0cd;
++  --v2-border-border-inverse: #1b1a21;
++  --v2-border-border-focus: #0e7a85;
++
++  --v2-overlay-simple-overlay-hover: rgba(27, 26, 33, 0.045);
++  --v2-overlay-simple-overlay-pressed: rgba(27, 26, 33, 0.085);
++  --v2-overlay-simple-overlay-scrim: rgba(27, 26, 33, 0.36);
++
++  --v2-state-bg-success: rgba(22, 163, 74, 0.12);
++  --v2-state-fg-success: #16a34a;
++  --v2-state-border-success: rgba(22, 163, 74, 0.35);
++  --v2-state-bg-warning: rgba(217, 119, 6, 0.12);
++  --v2-state-fg-warning: #d97706;
++  --v2-state-border-warning: rgba(217, 119, 6, 0.35);
++  --v2-state-bg-danger: rgba(220, 38, 38, 0.12);
++  --v2-state-fg-danger: #dc2626;
++  --v2-state-border-danger: rgba(220, 38, 38, 0.35);
++  --v2-state-bg-info: rgba(14, 122, 133, 0.12);
++  --v2-state-fg-info: #0e7a85;
++  --v2-state-border-info: rgba(14, 122, 133, 0.35);
++
++  /* ── OpenCode v1 tokens (studio-light) ── */
++  --background-base: #f3f2f7;
++  --background-weak: #eae9f0;
++  --background-strong: #ffffff;
++  --background-stronger: #ffffff;
++  --surface-base: #eae9f0;
++  --surface-base-hover: #e2e1ea;
++  --surface-base-active: #dcdbe6;
++  --surface-base-interactive-active: rgba(14, 122, 133, 0.12);
++  --surface-inset-base: #eae9f0;
++  --surface-inset-base-hover: #e2e1ea;
++  --surface-inset-strong: #d3d1db;
++  --surface-raised-base: #ffffff;
++  --surface-raised-base-hover: #eae9f0;
++  --surface-raised-strong: #ffffff;
++  --surface-raised-strong-hover: #ffffff;
++  --surface-raised-stronger: #ffffff;
++  --surface-raised-stronger-non-alpha: #ffffff;
++  --surface-strong: #ffffff;
++  --surface-stronger-non-alpha: #ffffff;
++  --surface-interactive-base: rgba(14, 122, 133, 0.12);
++  --surface-interactive-hover: rgba(14, 122, 133, 0.18);
++  --surface-interactive-weak: rgba(14, 122, 133, 0.08);
++  --surface-interactive-weak-hover: rgba(14, 122, 133, 0.12);
++
++  --input-base: #ffffff;
++  --input-hover: #eae9f0;
++  --input-active: #ffffff;
++  --input-focus: #ffffff;
++  --input-selected: rgba(14, 122, 133, 0.12);
++
++  --text-strong: #1b1a21;
++  --text-base: #1b1a21;
++  --text-weak: #5d5b68;
++  --text-weaker: #848292;
++  --text-interactive-base: #0e7a85;
++  --text-on-interactive-base: #ffffff;
++
++  --border-base: #d3d1db;
++  --border-weak-base: #d3d1db;
++  --border-weaker-base: #eae9f0;
++  --border-strong-base: #c2c0cd;
++  --border-hover: #c2c0cd;
++  --border-focus: #0e7a85;
++  --border-selected: #0e7a85;
++  --border-interactive-base: rgba(14, 122, 133, 0.35);
++  --border-interactive-hover: #0e7a85;
++  --border-interactive-active: #0e7a85;
++  --border-interactive-selected: #0e7a85;
++  --border-interactive-focus: #0e7a85;
++
++  --button-primary-base: #0e7a85;
++  --button-secondary-base: #ffffff;
++  --button-secondary-hover: #eae9f0;
++
++  --icon-base: #5d5b68;
++  --icon-hover: #1b1a21;
++  --icon-active: #1b1a21;
++  --icon-strong-base: #1b1a21;
++  --icon-interactive-base: #0e7a85;
++
++  --studio-scrollbar-thumb: #d3d1db;
++  --studio-scrollbar-thumb-hover: #5d5b68;
++}
++
++html[data-skin="studio"][data-color-scheme="dark"] {
++  color-scheme: dark;
++
++  /* ── OpenCode v2 tokens (studio-dark) ── */
++  --v2-background-bg-deep: #111016;
++  --v2-background-bg-base: #1b1a21;
++  --v2-background-bg-layer-01: #23222a;
++  --v2-background-bg-layer-02: #2c2b34;
++  --v2-background-bg-layer-03: #383742;
++  --v2-background-bg-layer-04: #3a3944;
++  --v2-background-bg-inverse: #f2f1f6;
++  --v2-background-bg-contrast: #00dbdb;
++  --v2-background-bg-icon-button-contrast: #00dbdb;
++  --v2-background-bg-button-neutral: #23222a;
++  --v2-background-bg-accent: #00dbdb;
++  --v2-background-bg-code-path: rgba(0, 219, 219, 0.12);
++
++  --v2-text-text-base: #f2f1f6;
++  --v2-text-text-muted: #a6a4b2;
++  --v2-text-text-faint: #72707d;
++  --v2-text-text-inverse: #111016;
++  --v2-text-text-contrast: #111016;
++  --v2-text-text-accent: #00dbdb;
++  --v2-text-text-accent-hover: #7b5cff;
++  --v2-text-text-code-accent: #00dbdb;
++  --v2-text-text-code-path: #00dbdb;
++
++  --v2-icon-icon-base: #a6a4b2;
++  --v2-icon-icon-muted: #72707d;
++  --v2-icon-icon-faint: #3a3944;
++  --v2-icon-icon-inverse: #111016;
++  --v2-icon-icon-contrast: #111016;
++  --v2-icon-icon-accent: #00dbdb;
++  --v2-icon-icon-accent-hover: #7b5cff;
++
++  --v2-border-border-muted: rgba(242, 241, 246, 0.08);
++  --v2-border-border-base: #2a2932;
++  --v2-border-border-strong: #3a3944;
++  --v2-border-border-inverse: #f2f1f6;
++  --v2-border-border-focus: #00dbdb;
++
++  --v2-overlay-simple-overlay-hover: rgba(242, 241, 246, 0.06);
++  --v2-overlay-simple-overlay-pressed: rgba(242, 241, 246, 0.1);
++  --v2-overlay-simple-overlay-scrim: rgba(0, 0, 0, 0.55);
++
++  --v2-state-bg-success: rgba(34, 197, 94, 0.14);
++  --v2-state-fg-success: #22c55e;
++  --v2-state-border-success: rgba(34, 197, 94, 0.35);
++  --v2-state-bg-warning: rgba(245, 158, 11, 0.14);
++  --v2-state-fg-warning: #f59e0b;
++  --v2-state-border-warning: rgba(245, 158, 11, 0.35);
++  --v2-state-bg-danger: rgba(239, 68, 68, 0.14);
++  --v2-state-fg-danger: #ef4444;
++  --v2-state-border-danger: rgba(239, 68, 68, 0.35);
++  --v2-state-bg-info: rgba(0, 219, 219, 0.12);
++  --v2-state-fg-info: #00dbdb;
++  --v2-state-border-info: rgba(0, 219, 219, 0.35);
++
++  /* ── OpenCode v1 tokens (studio-dark) ── */
++  --background-base: #1b1a21;
++  --background-weak: #2c2b34;
++  --background-strong: #23222a;
++  --background-stronger: #383742;
++  --surface-base: #2c2b34;
++  --surface-base-hover: #383742;
++  --surface-base-active: #3a3944;
++  --surface-base-interactive-active: rgba(0, 219, 219, 0.12);
++  --surface-inset-base: #2c2b34;
++  --surface-inset-base-hover: #383742;
++  --surface-inset-strong: #3a3944;
++  --surface-raised-base: #23222a;
++  --surface-raised-base-hover: #2c2b34;
++  --surface-raised-strong: #23222a;
++  --surface-raised-strong-hover: #2c2b34;
++  --surface-raised-stronger: #383742;
++  --surface-raised-stronger-non-alpha: #383742;
++  --surface-strong: #383742;
++  --surface-stronger-non-alpha: #383742;
++  --surface-interactive-base: rgba(0, 219, 219, 0.12);
++  --surface-interactive-hover: rgba(0, 219, 219, 0.18);
++  --surface-interactive-weak: rgba(0, 219, 219, 0.08);
++  --surface-interactive-weak-hover: rgba(0, 219, 219, 0.12);
++
++  --input-base: #23222a;
++  --input-hover: #2c2b34;
++  --input-active: #23222a;
++  --input-focus: #23222a;
++  --input-selected: rgba(0, 219, 219, 0.12);
++
++  --text-strong: #f2f1f6;
++  --text-base: #f2f1f6;
++  --text-weak: #a6a4b2;
++  --text-weaker: #72707d;
++  --text-interactive-base: #00dbdb;
++  --text-on-interactive-base: #111016;
++
++  --border-base: #2a2932;
++  --border-weak-base: #2a2932;
++  --border-weaker-base: #23222a;
++  --border-strong-base: #3a3944;
++  --border-hover: #3a3944;
++  --border-focus: #00dbdb;
++  --border-selected: #00dbdb;
++  --border-interactive-base: rgba(0, 219, 219, 0.35);
++  --border-interactive-hover: #00dbdb;
++  --border-interactive-active: #00dbdb;
++  --border-interactive-selected: #00dbdb;
++  --border-interactive-focus: #00dbdb;
++
++  --button-primary-base: #00dbdb;
++  --button-secondary-base: #23222a;
++  --button-secondary-hover: #2c2b34;
++
++  --icon-base: #a6a4b2;
++  --icon-hover: #f2f1f6;
++  --icon-active: #f2f1f6;
++  --icon-strong-base: #f2f1f6;
++  --icon-interactive-base: #00dbdb;
++
++  --studio-scrollbar-thumb: #3a3944;
++  --studio-scrollbar-thumb-hover: #a6a4b2;
++}
++
++/* Studio scrollbar polish */
++html[data-skin="studio"] ::-webkit-scrollbar {
++  width: 8px;
++  height: 8px;
++}
++
++html[data-skin="studio"] ::-webkit-scrollbar-track,
++html[data-skin="studio"] ::-webkit-scrollbar-corner {
++  background: transparent;
++}
++
++html[data-skin="studio"] ::-webkit-scrollbar-thumb {
++  border: 2px solid transparent;
++  border-radius: 9999px;
++  background-color: var(--studio-scrollbar-thumb);
++  background-clip: padding-box;
++}
++
++html[data-skin="studio"] ::-webkit-scrollbar-thumb:hover,
++html[data-skin="studio"] ::-webkit-scrollbar-thumb:active {
++  background-color: var(--studio-scrollbar-thumb-hover);
++}
++
++@supports not selector(::-webkit-scrollbar) {
++  html[data-skin="studio"] * {
++    scrollbar-width: thin;
++    scrollbar-color: var(--studio-scrollbar-thumb) transparent;
++  }
++}
++
++/* Native embed layout (`?embed=yj-studio`): flush full-width chat canvas */
++html[data-embed="yj-studio"],
++html[data-embed="yj-studio"] body,
++html[data-embed="yj-studio"] #root {
++  background-color: var(--v2-background-bg-base) !important;
++  padding: 0 !important;
++}
++
++html[data-embed="yj-studio"] [data-pane-row] {
++  gap: 0 !important;
++}
++
++html[data-embed="yj-studio"] [data-pane-row] > [data-slot="session-chat-panel"] {
++  flex: 1 1 100% !important;
++  width: 100% !important;
++  max-width: 100% !important;
++  min-width: 0 !important;
++}
++
++html[data-embed="yj-studio"] [data-slot="session-chat-panel"] > div {
++  border-radius: 0 !important;
++  box-shadow: none !important;
++}

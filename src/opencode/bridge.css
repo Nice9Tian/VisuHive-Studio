@@ -124,3 +124,11 @@
 .yj-oc-banner-btn.is-primary:hover {
   background: var(--shell-accent-grad-hover, #128e9b);
 }
+
+.yj-shell[data-mobile='1'] .yj-oc-titlebar {
+  display: none;
+}
+
+.yj-shell[data-mobile='1'] .yj-oc-banner {
+  top: 8px;
+}

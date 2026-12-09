@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=VERSION
+source "${SCRIPT_DIR}/VERSION"
+
+WORK_DIR="${OPENCODE_EMBED_WORK_DIR:-${SCRIPT_DIR}/work}"
+OUT_DIR="${OPENCODE_EMBED_OUT_DIR:-${SCRIPT_DIR}/dist}"
+PATCH_FILE="${SCRIPT_DIR}/patches/0001-embed-yj-studio-skin.patch"
+
+BUN_BIN="${BUN_BIN:-$(command -v bun || true)}"
+if [[ -z "${BUN_BIN}" && -x "${HOME}/.bun/bin/bun" ]]; then
+  BUN_BIN="${HOME}/.bun/bin/bun"
+fi
+if [[ -z "${BUN_BIN}" ]]; then
+  echo "error: bun (>= ${BUN_VERSION}) is required to build @opencode/app." >&2
+  echo "Install locally with: curl -fsSL https://bun.sh/install | bash -s \"bun-v${BUN_VERSION}\"" >&2
+  exit 1
+fi
+
+echo "[opencode-embed] Using bun: ${BUN_BIN} ($("${BUN_BIN}" --version))"
+echo "[opencode-embed] Target upstream: ${UPSTREAM_REPO} @ ${UPSTREAM_TAG} (${UPSTREAM_COMMIT})"
+
+if [[ -d "${WORK_DIR}/.git" ]]; then
+  echo "[opencode-embed] Reusing existing worktree at ${WORK_DIR}"
+  git -C "${WORK_DIR}" fetch --depth 1 origin "refs/tags/${UPSTREAM_TAG}:refs/tags/${UPSTREAM_TAG}"
+  git -C "${WORK_DIR}" reset --hard "${UPSTREAM_COMMIT}"
+  git -C "${WORK_DIR}" clean -fd
+else
+  rm -rf "${WORK_DIR}"
+  git clone --depth 1 --branch "${UPSTREAM_TAG}" "${UPSTREAM_REPO}" "${WORK_DIR}"
+fi
+
+ACTUAL_COMMIT="$(git -C "${WORK_DIR}" rev-parse HEAD)"
+if [[ "${ACTUAL_COMMIT}" != "${UPSTREAM_COMMIT}" ]]; then
+  echo "error: expected commit ${UPSTREAM_COMMIT}, got ${ACTUAL_COMMIT}" >&2
+  exit 1
+fi
+
+echo "[opencode-embed] Applying ${PATCH_FILE}"
+git -C "${WORK_DIR}" apply --check "${PATCH_FILE}"
+git -C "${WORK_DIR}" apply "${PATCH_FILE}"
+
+echo "[opencode-embed] Installing workspace dependencies"
+(cd "${WORK_DIR}" && "${BUN_BIN}" install --ignore-scripts)
+
+echo "[opencode-embed] Building packages/app"
+(cd "${WORK_DIR}/packages/app" && "${BUN_BIN}" run build)
+
+rm -rf "${OUT_DIR}"
+cp -a "${WORK_DIR}/packages/app/dist" "${OUT_DIR}"
+
+echo "[opencode-embed] Verifying portal proxy rewrite compatibility"
+python3 - "${OUT_DIR}" <<'PY'
+import glob, os, re, sys
+
+dist = sys.argv[1]
+html_path = os.path.join(dist, "index.html")
+preload_path = os.path.join(dist, "oc-theme-preload.js")
+
+with open(html_path, "r", encoding="utf-8") as f:
+    html = f.read()
+with open(preload_path, "r", encoding="utf-8") as f:
+    preload = f.read()
+
+HOOK_RE = re.compile(r"([A-Za-z_$][\w$]*)\.addHook\(`beforeSanitizeAttributes`,")
+BASE_RE = re.compile(r"([A-Za-z_$][\w$]*)\(`/`\)(;function \1\(e\)\{let t=\(e\?\?``\)\.replace)")
+SW_RE = re.compile(r"navigator\.serviceWorker\.register\(`/sw\.js`\)")
+
+base_hits, hook_hits, sw_hits, theme_hits, skin_hits = [], [], [], [], []
+for p in glob.glob(os.path.join(dist, "_assets", "*.js")):
+    with open(p, "r", encoding="utf-8", errors="ignore") as f:
+        t = f.read()
+    name = os.path.basename(p)
+    if "(`/`)" in t and BASE_RE.search(t):
+        base_hits.append(name)
+    if "beforeSanitizeAttributes" in t and HOOK_RE.search(t):
+        hook_hits.append(name)
+    if "serviceWorker.register" in t and SW_RE.search(t):
+        sw_hits.append(name)
+    if "yj-studio:theme" in t:
+        theme_hits.append(name)
+
+for p in glob.glob(os.path.join(dist, "_assets", "*.css")):
+    with open(p, "r", encoding="utf-8", errors="ignore") as f:
+        t = f.read()
+    if 'data-skin="studio"' in t or "data-skin=studio" in t:
+        skin_hits.append(os.path.basename(p))
+
+assert '"/_assets/' in html, "index.html missing /_assets/ references"
+assert "yj-studio" in preload and "studio" in preload, "oc-theme-preload.js missing embed/skin hooks"
+assert base_hits, "BASE_RE did not match any built JS chunk"
+assert hook_hits, "HOOK_RE (beforeSanitizeAttributes) did not match any built JS chunk"
+assert theme_hits, "yj-studio:theme postMessage handler not found in built JS"
+assert skin_hits, "studio skin CSS not found in built CSS"
+
+print(f"  /_assets/ in index.html : OK")
+print(f"  BASE_RE                 : OK ({', '.join(base_hits)})")
+print(f"  HOOK_RE                 : OK ({', '.join(hook_hits)})")
+print(f"  SW_RE                   : OK ({', '.join(sw_hits) if sw_hits else 'not present'})")
+print(f"  yj-studio:theme handler : OK ({', '.join(theme_hits)})")
+print(f"  studio skin CSS         : OK ({', '.join(skin_hits)})")
+PY
+
+echo "[opencode-embed] Build complete: ${OUT_DIR}"

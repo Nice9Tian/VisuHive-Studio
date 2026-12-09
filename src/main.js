@@ -45,7 +45,7 @@ if (config.mock) {
   } catch {}
   const initialTheme = params.get('theme') || storedTheme || 'system'
   setColorScheme(initialTheme)
-  opencodeBridge = mountOpenCodeBridge(shell.ocRoot, { config, shell })
+  opencodeBridge = mountOpenCodeBridge(shell.ocRoot, { config, shell, initialTheme })
   opencodeBridge.syncTheme(initialTheme)
 }
 

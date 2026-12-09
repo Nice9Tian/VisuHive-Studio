@@ -98,13 +98,38 @@ export function isBlockedOpenCodeShortcut(event) {
 }
 
 /**
+ * Return true when the iframe document declares native Route A embed mode
+ * (`<html data-embed="yj-studio">`), so the host bridge skips fallback chrome
+ * CSS injection and keydown interception.
+ */
+export function isNativeEmbedDocument(doc) {
+  try {
+    return doc?.documentElement?.dataset?.embed === 'yj-studio'
+  } catch {
+    return false
+  }
+}
+
+/**
  * Inject (or update) the embedded chrome-cleanup stylesheet inside an OpenCode
  * iframe document. Idempotent and safe to call on every iframe load.
+ * Skips injection (and removes any previously injected fallback style) when the
+ * iframe is running in native Route A embed mode (`data-embed="yj-studio"`).
  */
 export function injectEmbedChromeStyle(doc, cssText = OPENCODE_EMBED_CHROME_CSS) {
   if (!doc || typeof doc.createElement !== 'function') return false
   try {
     let styleEl = typeof doc.getElementById === 'function' ? doc.getElementById(EMBED_CHROME_STYLE_ID) : null
+    if (isNativeEmbedDocument(doc)) {
+      if (styleEl) {
+        if (typeof styleEl.remove === 'function') {
+          styleEl.remove()
+        } else if (styleEl.parentNode && typeof styleEl.parentNode.removeChild === 'function') {
+          styleEl.parentNode.removeChild(styleEl)
+        }
+      }
+      return false
+    }
     if (!styleEl) {
       styleEl = doc.createElement('style')
       styleEl.id = EMBED_CHROME_STYLE_ID
@@ -118,6 +143,29 @@ export function injectEmbedChromeStyle(doc, cssText = OPENCODE_EMBED_CHROME_CSS)
     return true
   } catch {
     return false
+  }
+}
+
+/**
+ * Append Route A embed query parameters (`embed=yj-studio&skin=studio&theme=<light|dark>`)
+ * to a relative or absolute OpenCode URL while preserving any existing query
+ * parameters and hash fragment.
+ */
+export function appendEmbedParams(url, scheme = 'light') {
+  if (typeof url !== 'string' || !url.trim()) return url
+  const raw = url.trim()
+  const resolved = resolveColorScheme(scheme)
+  const isAbsolute = /^https?:\/\//i.test(raw)
+  try {
+    const parsed = isAbsolute ? new URL(raw) : new URL(raw, 'http://yj.invalid')
+    parsed.searchParams.set('embed', 'yj-studio')
+    parsed.searchParams.set('skin', 'studio')
+    parsed.searchParams.set('theme', resolved)
+    if (isAbsolute) return parsed.toString()
+    const path = !raw.startsWith('/') && parsed.pathname.startsWith('/') ? parsed.pathname.slice(1) : parsed.pathname
+    return `${path}${parsed.search}${parsed.hash}`
+  } catch {
+    return raw
   }
 }
 
@@ -277,33 +325,34 @@ export function buildSessionUrl(
   opencodeBase,
   sessionId,
   currentIframePathname = '',
-  { fallbackPrefix = '', serverUrl = '' } = {},
+  { fallbackPrefix = '', serverUrl = '', embedTheme = null } = {},
 ) {
+  const finalize = (url) => (embedTheme ? appendEmbedParams(url, embedTheme) : url)
   const base = normalizeBase(opencodeBase)
   const sid = String(sessionId ?? '').trim()
-  if (!sid) return `${base}/`
+  if (!sid) return finalize(`${base}/`)
   const encodedId = encodeURIComponent(sid)
 
   const currentPrefix = extractRoutePrefix(base, currentIframePathname)
   if (currentPrefix) {
-    return `${base}/${currentPrefix}/session/${encodedId}`
+    return finalize(`${base}/${currentPrefix}/session/${encodedId}`)
   }
 
   const cleanFallback = String(fallbackPrefix ?? '').trim().replace(/^\/+|\/+$/g, '')
   if (cleanFallback) {
-    return `${base}/${cleanFallback}/session/${encodedId}`
+    return finalize(`${base}/${cleanFallback}/session/${encodedId}`)
   }
 
   const encodedServer = encodeOpenCodeServerKey(serverUrl)
   if (encodedServer) {
-    return `${base}/server/${encodedServer}/session/${encodedId}`
+    return finalize(`${base}/server/${encodedServer}/session/${encodedId}`)
   }
 
   // Only keep 0-segment `${base}/session/${id}` when the iframe is already on a legacy `/session/` route
   const pathname = extractPathname(currentIframePathname)
   const basePath = getBasePath(base)
   if (pathname && new RegExp(`^${escapeRegExp(basePath)}/session(?:/|$)`).test(pathname)) {
-    return `${base}/session/${encodedId}`
+    return finalize(`${base}/session/${encodedId}`)
   }
 
   return null
@@ -498,6 +547,7 @@ export function mountOpenCodeBridge(
   {
     config = null,
     shell = null,
+    initialTheme = 'light',
     fetchImpl = globalThis.fetch,
     EventSourceImpl = globalThis.EventSource,
     pollIntervalMs = DEFAULT_POLL_MS,
@@ -524,7 +574,10 @@ export function mountOpenCodeBridge(
   let lastStatusCode = null
   let online = false
   let loading = true
-  let currentThemePref = 'light'
+  let currentThemePref =
+    initialTheme === 'dark' || initialTheme === 'light' || initialTheme === 'system'
+      ? initialTheme
+      : 'light'
 
   let pollTimer = null
   let sessionCheckTimer = null
@@ -550,7 +603,10 @@ export function mountOpenCodeBridge(
       if (found?.title) return found.title
     }
     try {
-      const titleNode = getDocument()?.querySelector?.('[data-session-title] .session-header-title')
+      const doc = getDocument()
+      const titleNode =
+        doc?.querySelector?.('[data-session-title] .session-header-title') ||
+        doc?.querySelector?.('[data-session-title]')
       const text = titleNode?.textContent?.trim()
       if (text) return text
     } catch {}
@@ -655,7 +711,7 @@ export function mountOpenCodeBridge(
     frame.className = 'yj-oc-frame'
     frame.title = 'OpenCode'
     frame.setAttribute('allow', 'clipboard-read; clipboard-write')
-    frame.src = rootUrl
+    frame.src = appendEmbedParams(rootUrl, currentThemePref)
 
     wrap.appendChild(titlebarEl)
     wrap.appendChild(bannerEl)
@@ -691,12 +747,35 @@ export function mountOpenCodeBridge(
     }
   }
 
+  function resolveSameOriginTarget() {
+    try {
+      const iframeOrigin = frame?.contentWindow?.location?.origin
+      if (typeof iframeOrigin === 'string' && /^https?:\/\//i.test(iframeOrigin)) {
+        return iframeOrigin
+      }
+    } catch {}
+    try {
+      const hostOrigin = globalThis.location?.origin
+      if (typeof hostOrigin === 'string' && /^https?:\/\//i.test(hostOrigin)) {
+        return hostOrigin
+      }
+    } catch {}
+    return ''
+  }
+
   function syncThemeToIframe(scheme = currentThemePref) {
     const resolved = resolveColorScheme(scheme)
     try {
       const doc = getDocument()
       if (doc?.documentElement) {
         doc.documentElement.dataset.colorScheme = resolved
+      }
+    } catch {}
+    try {
+      const win = getWindow()
+      const targetOrigin = resolveSameOriginTarget()
+      if (targetOrigin && typeof win?.postMessage === 'function') {
+        win.postMessage({ type: 'yj-studio:theme', theme: resolved }, targetOrigin)
       }
     } catch {}
   }
@@ -764,6 +843,7 @@ export function mountOpenCodeBridge(
     const targetUrl = buildSessionUrl(opencodeBase, sid, pathname, {
       fallbackPrefix: knownRoutePrefix,
       serverUrl: resolveDefaultServerUrl(opencodeBase, getWindow()),
+      embedTheme: currentThemePref,
     })
     if (!targetUrl) {
       return false
@@ -1027,11 +1107,12 @@ export function mountOpenCodeBridge(
       if (!knownRoutePrefix) {
         discoverRoutePrefixFromDom()
       }
-      let target = rootUrl
+      let target = appendEmbedParams(rootUrl, currentThemePref)
       if (currentSessionId) {
         const sessionUrl = buildSessionUrl(opencodeBase, currentSessionId, pathname, {
           fallbackPrefix: knownRoutePrefix,
           serverUrl: resolveDefaultServerUrl(opencodeBase, getWindow()),
+          embedTheme: currentThemePref,
         })
         if (sessionUrl) {
           target = sessionUrl
@@ -1053,11 +1134,13 @@ export function mountOpenCodeBridge(
       detachIframeListeners()
       syncThemeToIframe()
       const doc = getDocument()
+      const nativeEmbed = isNativeEmbedDocument(doc)
       injectEmbedChromeStyle(doc)
       try {
         const win = frame.contentWindow
         const onNav = () => checkSessionChange()
         const onKeyDown = (event) => {
+          if (isNativeEmbedDocument(getDocument())) return
           if (isBlockedOpenCodeShortcut(event)) {
             event.preventDefault?.()
             event.stopImmediatePropagation?.()
@@ -1068,16 +1151,20 @@ export function mountOpenCodeBridge(
         if (win?.addEventListener) {
           win.addEventListener('popstate', onNav)
           win.addEventListener('hashchange', onNav)
-          win.addEventListener('keydown', onKeyDown, true)
+          if (!nativeEmbed) {
+            win.addEventListener('keydown', onKeyDown, true)
+          }
           cleanups.push(() => {
             try {
               win.removeEventListener('popstate', onNav)
               win.removeEventListener('hashchange', onNav)
-              win.removeEventListener('keydown', onKeyDown, true)
+              if (!nativeEmbed) {
+                win.removeEventListener('keydown', onKeyDown, true)
+              }
             } catch {}
           })
         }
-        if (doc?.addEventListener) {
+        if (!nativeEmbed && doc?.addEventListener) {
           doc.addEventListener('keydown', onKeyDown, true)
           cleanups.push(() => {
             try {
