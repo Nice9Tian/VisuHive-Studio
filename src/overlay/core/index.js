@@ -9,10 +9,10 @@ import { createTopbar } from './topbar.js'
 import { createWindowManager } from '../ui/windows.js'
 import { attachTooltips } from '../ui/tooltip.js'
 
-export function createOverlay({ adapter }) {
+export function createOverlay({ adapter, runtime, config } = {}) {
   const host = createHost()
   const bus = createBus()
-  const ctx = { host, bus, adapter }
+  const ctx = { host, bus, adapter, runtime: runtime ?? config ?? null }
   ctx.store = createStore(bus)
   ctx.config = createConfig(bus)
   // 悬浮窗不许压住 OpenCode 的输入框和发送按钮：把输入框的矩形交给窗口管理器当禁区

@@ -3,6 +3,7 @@
 // - 左侧面板 & 右侧停靠文件面板均支持 8px 拖拽调宽（持久化 + 透明遮罩防 iframe 抢事件 + 实时重排）
 // - 全三工具统一右侧 56px 工具栏 + 停靠式 12px 圆角文件面板（PromptCut 上与 5 个工具互斥）
 import './shell.css'
+import { normalizeSameOriginPath } from '../config.js'
 import { sessions, project } from '../replica/data.js'
 import { colorStyle, initialOf } from '../overlay/core/palette.js'
 
@@ -16,6 +17,7 @@ const LEFT_MAX = 380
 const RIGHT_MIN = 220
 const RIGHT_MAX = 420
 const RIGHT_RAIL_W = 56
+const PC_READY_TIMEOUT_MS = 8000
 
 const ICONS = {
   opencode: '<path d="M2.5 3.6A1.3 1.3 0 0 1 3.8 2.3h8.4a1.3 1.3 0 0 1 1.3 1.3v6.2a1.3 1.3 0 0 1-1.3 1.3H6.5L3.6 13.7v-2.6h-.1a1 1 0 0 1-1-1z"/>',
@@ -117,9 +119,12 @@ const readStoredNav = () => {
   }
 }
 
-export function mountShell(root, { initialTool = 'opencode', initialNav = null, onToggleTheme } = {}) {
+export function mountShell(root, { config = null, initialTool = 'opencode', initialNav = null, onToggleTheme } = {}) {
   const startTool = VALID_TOOLS.includes(initialTool) ? initialTool : 'opencode'
   const startNav = VALID_NAVS.includes(initialNav) ? initialNav : readStoredNav() || 'flat'
+  const promptcutBase = normalizeSameOriginPath(config?.promptcutBase, PROMPTCUT_EMBED.basePath, {
+    trailingSlash: true,
+  })
 
   root.innerHTML = `
   <div class="yj-shell" data-shell-tool="${startTool}" data-nav="${startNav}">
@@ -438,6 +443,8 @@ export function mountShell(root, { initialTool = 'opencode', initialNav = null, 
   let overlayCtx = null
   let pcMounted = false
   let pcReady = false
+  let pcReadyTimer = null
+  let pcLoadSeq = 0
   let pendingPcMessages = []
   let pendingDraftName = null
   const listeners = new Set()
@@ -475,6 +482,8 @@ export function mountShell(root, { initialTool = 'opencode', initialNav = null, 
   function buildPromptCutSrc(scheme) {
     const mobile = isMobile()
     const pageParams = new URLSearchParams(location.search)
+    const url = new URL(promptcutBase, location.href)
+    if (!url.pathname.endsWith('/')) url.pathname += '/'
     const params = new URLSearchParams()
     params.set('editor', '')
     if (mobile) params.set('layout', 'mobile')
@@ -490,7 +499,7 @@ export function mountShell(root, { initialTool = 'opencode', initialNav = null, 
       if (val) params.set(key, val)
     }
     const qs = params.toString().replace(/(^|&)editor=(&|$)/, '$1editor$2')
-    return `${PROMPTCUT_EMBED.basePath}?${qs}`
+    return `${url.origin}${url.pathname}?${qs}`
   }
 
   function postToPromptCut(payload, { queueIfNotReady = false } = {}) {
@@ -895,21 +904,49 @@ export function mountShell(root, { initialTool = 'opencode', initialNav = null, 
     listeners.forEach((fn) => fn(activeTool))
   }
 
+  function clearPcReadyTimer() {
+    if (pcReadyTimer != null) {
+      clearTimeout(pcReadyTimer)
+      pcReadyTimer = null
+    }
+  }
+
+  function markPromptCutOffline() {
+    clearPcReadyTimer()
+    if (!pcMounted || pcReady) return
+    pcLoading.classList.add('is-hidden')
+    pcStatus.classList.remove('is-ready')
+    pcStatus.classList.add('is-offline')
+    pcStatusText.textContent = '未连接'
+  }
+
+  function schedulePromptCutTimeout(seq) {
+    clearPcReadyTimer()
+    pcReadyTimer = setTimeout(() => {
+      if (seq !== pcLoadSeq || pcReady) return
+      markPromptCutOffline()
+    }, PC_READY_TIMEOUT_MS)
+  }
+
   function ensurePromptCutLoaded(forceReload = false) {
     if (pcMounted && !forceReload) return
     pcMounted = true
     pcReady = false
+    const seq = ++pcLoadSeq
     pcLoadedMobile = isMobile()
     pcLoading.classList.remove('is-hidden')
-    pcStatus.classList.remove('is-ready')
+    pcStatus.classList.remove('is-ready', 'is-offline')
     pcStatusText.textContent = '连接中'
+    schedulePromptCutTimeout(seq)
     pcFrame.src = buildPromptCutSrc(currentScheme())
   }
 
   const markPromptCutReady = () => {
     if (!pcMounted) return
+    clearPcReadyTimer()
     pcReady = true
     pcLoading.classList.add('is-hidden')
+    pcStatus.classList.remove('is-offline')
     pcStatus.classList.add('is-ready')
     pcStatusText.textContent = '已连接'
     postThemeToPromptCut(currentScheme())
@@ -919,14 +956,20 @@ export function mountShell(root, { initialTool = 'opencode', initialNav = null, 
   }
 
   pcFrame.addEventListener('load', () => {
-    markPromptCutReady()
+    if (!pcMounted) return
+    if (!pcReady) schedulePromptCutTimeout(pcLoadSeq)
     postToPromptCut({ type: 'promptcut:ping' })
     postToPromptCut({ type: 'yj-studio:ping' })
     postToPromptCut({ type: 'promptcut:listDrafts' })
   })
 
+  pcFrame.addEventListener('error', () => {
+    markPromptCutOffline()
+  })
+
   const onMessage = (e) => {
     if (e.origin !== location.origin) return
+    if (!pcMounted || !pcFrame.contentWindow || e.source !== pcFrame.contentWindow) return
     const d = e.data
     if (!d || typeof d !== 'object') return
     if (d.type === 'promptcut:ready') {
@@ -1315,6 +1358,7 @@ export function mountShell(root, { initialTool = 'opencode', initialNav = null, 
     syncTheme: syncThemeUI,
     reloadPromptCut: () => ensurePromptCutLoaded(true),
     destroy() {
+      clearPcReadyTimer()
       unbindOverlay()
       mo.disconnect()
       window.removeEventListener('message', onMessage)
