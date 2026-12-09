@@ -35,6 +35,7 @@
   --shell-canvas-dot: rgba(27, 26, 33, 0.11);
   --shell-status-ok: #16a34a;
   --shell-status-wait: #d97706;
+  --shell-status-err: #dc2626;
   --shell-dirty: #d97706;
   --scroll-thumb: #d3d1db;
   --scroll-thumb-hover: #5d5b68;
@@ -62,6 +63,7 @@ html[data-color-scheme='dark'] {
   --shell-canvas-dot: rgba(242, 241, 246, 0.08);
   --shell-status-ok: #22c55e;
   --shell-status-wait: #f59e0b;
+  --shell-status-err: #ef4444;
   --shell-dirty: #f59e0b;
   --scroll-thumb: #3a3944;
   --scroll-thumb-hover: #a6a4b2;
@@ -291,6 +293,10 @@ html[data-color-scheme='dark'] {
 
 .yj-tool-status.is-ready .yj-tool-dot {
   background: var(--shell-status-ok);
+}
+
+.yj-tool-status.is-offline .yj-tool-dot {
+  background: var(--shell-status-err);
 }
 
 .yj-bar-actions {

@@ -4,12 +4,13 @@
 // 两种「位置」都不按像素传，按页面结构传，收到的一方按自己的布局还原：
 //   视图位置 view   = { msgId, pct }      对方视口中线落在哪条消息、这条消息的百分之几
 //   光标锚点 anchor = { region, ... fx, fy }  region: msg（带 msgId）| session（带 sessionId）| sidebar | header | composer | page
-export function createOpenCodeAdapter({ shell } = {}) {
+export function createOpenCodeAdapter({ shell, config } = {}) {
   const q = (s) => document.querySelector(s)
   // 外来的 id 放进选择器前一律转义（validate.js 已经限定了字符，这里再兜一层）
   const cssId = (v) => CSS.escape(String(v ?? ''))
   const isOpenCode = () => !shell || (shell.activeTool === 'opencode' && !shell.isMobileList)
   const api = {
+    runtime: config ?? null,
     activeTool() {
       return shell?.activeTool || 'opencode'
     },
