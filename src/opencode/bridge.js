@@ -37,34 +37,163 @@ export function parseOpenCodeSessionId(urlOrPath) {
   return m ? m[1] : null
 }
 
+function getBasePath(base) {
+  if (/^https?:\/\//i.test(base)) {
+    try {
+      return new URL(base).pathname.replace(/\/+$/, '')
+    } catch {
+      return ''
+    }
+  }
+  return base
+}
+
+function extractPathname(urlOrPath) {
+  if (typeof urlOrPath !== 'string' || !urlOrPath.trim()) return ''
+  const trimmed = urlOrPath.trim()
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      return new URL(trimmed).pathname
+    } catch {
+      return ''
+    }
+  }
+  return trimmed.split(/[?#]/, 1)[0]
+}
+
+function resolveDefaultServerUrl(opencodeBase, iframeWin = null) {
+  const base = normalizeBase(opencodeBase)
+  if (/^https?:\/\//i.test(base)) {
+    return base.replace(/\/+$/, '')
+  }
+  let origin = ''
+  try {
+    const iframeOrigin = iframeWin?.location?.origin
+    if (typeof iframeOrigin === 'string' && /^https?:\/\//i.test(iframeOrigin)) {
+      origin = iframeOrigin.replace(/\/+$/, '')
+    }
+  } catch {}
+  if (!origin) {
+    try {
+      const globalOrigin = globalThis.location?.origin
+      if (typeof globalOrigin === 'string' && /^https?:\/\//i.test(globalOrigin)) {
+        origin = globalOrigin.replace(/\/+$/, '')
+      }
+    } catch {}
+  }
+  if (!origin) return ''
+  return `${origin}${getBasePath(base)}`
+}
+
+/**
+ * Encode an OpenCode 2.4.4 server key (URL) as URL-safe base64 without padding,
+ * matching OpenCode's own router (`Qn(e, t)` = `/server/${we(e)}/session/${t}`).
+ */
+export function encodeOpenCodeServerKey(serverUrl) {
+  const raw = String(serverUrl ?? '').trim()
+  if (!raw) return ''
+  const bytes = new TextEncoder().encode(raw)
+  let bin = ''
+  for (let i = 0; i < bytes.length; i++) {
+    bin += String.fromCharCode(bytes[i])
+  }
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '')
+}
+
+/**
+ * Extract the route prefix preceding `/session/<id>` from an OpenCode pathname or URL:
+ * - OpenCode 2.4.4 two-segment prefix: `server/<encoded-server-key>`
+ * - Legacy one-segment project prefix: `<encoded-dir>`
+ * Returns `''` when no route prefix is present.
+ */
+export function extractRoutePrefix(opencodeBase, urlOrPath) {
+  const pathname = extractPathname(urlOrPath)
+  if (!pathname) return ''
+
+  const base = normalizeBase(opencodeBase)
+  const basePath = getBasePath(base)
+
+  let rel = pathname
+  let matchedBase = false
+  if (basePath && (pathname === basePath || pathname.startsWith(`${basePath}/`))) {
+    rel = pathname.slice(basePath.length)
+    matchedBase = true
+  }
+
+  // OpenCode 2.4.4: `/server/<encoded-server-key>` (with or without `/session/...`)
+  const serverMatch = rel.match(/^\/?server\/([^/]+)(?:\/|$)/)
+  if (serverMatch && serverMatch[1]) {
+    return `server/${serverMatch[1]}`
+  }
+
+  // Proxied OpenCode 2.4.4 with an extra segment before `/server/<key>/session/`
+  if (matchedBase) {
+    const nestedServerMatch = rel.match(/^\/([^/]+\/server\/[^/]+)\/session(?:\/|$)/)
+    if (nestedServerMatch && nestedServerMatch[1]) {
+      return nestedServerMatch[1]
+    }
+  }
+
+  // Legacy OpenCode 1-segment `<encoded-dir>/session/`
+  if (matchedBase || !basePath) {
+    const legacyMatch = rel.match(/^\/([^/]+)\/session(?:\/|$)/)
+    if (
+      legacyMatch &&
+      legacyMatch[1] &&
+      legacyMatch[1] !== 'session' &&
+      legacyMatch[1] !== 'api' &&
+      legacyMatch[1] !== 'server'
+    ) {
+      return legacyMatch[1]
+    }
+  }
+
+  return ''
+}
+
 /**
  * Build the navigation URL for an OpenCode session, preserving any existing
- * `<encoded-dir>` project prefix when the iframe is already inside a project route.
+ * OpenCode 2.4.4 `/server/<key>` prefix or legacy `<encoded-dir>` project prefix.
+ *
+ * Returns `null` when no valid route prefix can be determined (e.g. iframe is still
+ * on `${base}/` with no known `/server/<key>` yet) so callers never navigate
+ * OpenCode 2.4.4 to an invalid `${base}/session/<id>` route that throws
+ * `Error: Unrecognised route!`.
  */
-export function buildSessionUrl(opencodeBase, sessionId, currentIframePathname = '') {
+export function buildSessionUrl(
+  opencodeBase,
+  sessionId,
+  currentIframePathname = '',
+  { fallbackPrefix = '', serverUrl = '' } = {},
+) {
   const base = normalizeBase(opencodeBase)
   const sid = String(sessionId ?? '').trim()
   if (!sid) return `${base}/`
   const encodedId = encodeURIComponent(sid)
 
-  if (typeof currentIframePathname === 'string' && currentIframePathname) {
-    let basePath = base
-    if (/^https?:\/\//i.test(base)) {
-      try {
-        basePath = new URL(base).pathname.replace(/\/+$/, '')
-      } catch {
-        basePath = ''
-      }
-    }
-    const cleanCurrent = currentIframePathname.split(/[?#]/, 1)[0]
-    const re = new RegExp(`^${escapeRegExp(basePath)}/([^/]+)/session(?:/|$)`)
-    const match = cleanCurrent.match(re)
-    if (match && match[1] && match[1] !== 'session' && match[1] !== 'api') {
-      return `${base}/${match[1]}/session/${encodedId}`
-    }
+  const currentPrefix = extractRoutePrefix(base, currentIframePathname)
+  if (currentPrefix) {
+    return `${base}/${currentPrefix}/session/${encodedId}`
   }
 
-  return `${base}/session/${encodedId}`
+  const cleanFallback = String(fallbackPrefix ?? '').trim().replace(/^\/+|\/+$/g, '')
+  if (cleanFallback) {
+    return `${base}/${cleanFallback}/session/${encodedId}`
+  }
+
+  const encodedServer = encodeOpenCodeServerKey(serverUrl)
+  if (encodedServer) {
+    return `${base}/server/${encodedServer}/session/${encodedId}`
+  }
+
+  // Only keep 0-segment `${base}/session/${id}` when the iframe is already on a legacy `/session/` route
+  const pathname = extractPathname(currentIframePathname)
+  const basePath = getBasePath(base)
+  if (pathname && new RegExp(`^${escapeRegExp(basePath)}/session(?:/|$)`).test(pathname)) {
+    return `${base}/session/${encodedId}`
+  }
+
+  return null
 }
 
 /**
@@ -272,6 +401,8 @@ export function mountOpenCodeBridge(
   let bannerMsgEl = null
   let sessions = []
   let currentSessionId = null
+  let knownRoutePrefix = ''
+  let pendingSessionId = null
   let projectPath = ''
   let projectFetched = false
   let lastError = null
@@ -429,9 +560,99 @@ export function mountOpenCodeBridge(
     syncThemeToIframe(pref)
   }
 
+  function rememberRoutePrefix(urlOrPath) {
+    const prefix = extractRoutePrefix(opencodeBase, urlOrPath)
+    if (prefix) {
+      knownRoutePrefix = prefix
+    }
+    return prefix
+  }
+
+  function discoverRoutePrefixFromDom() {
+    try {
+      const doc = getDocument()
+      if (!doc?.querySelectorAll) return ''
+      const serverLinks = doc.querySelectorAll('a[href*="/server/"]')
+      for (const link of serverLinks) {
+        const href = link.getAttribute?.('href') || ''
+        const prefix = rememberRoutePrefix(href)
+        if (prefix) return prefix
+      }
+      const sessionLinks = doc.querySelectorAll('a[href*="/session/"]')
+      for (const link of sessionLinks) {
+        const href = link.getAttribute?.('href') || ''
+        const prefix = rememberRoutePrefix(href)
+        if (prefix) return prefix
+      }
+    } catch {}
+    return ''
+  }
+
+  function navigateToSession(sid) {
+    try {
+      const doc = getDocument()
+      if (doc?.querySelectorAll) {
+        const links = doc.querySelectorAll('a[href*="/session/"]')
+        for (const link of links) {
+          const href = link.getAttribute?.('href') || ''
+          rememberRoutePrefix(href)
+          if (parseOpenCodeSessionId(href) === sid) {
+            link.click?.()
+            return true
+          }
+        }
+      }
+    } catch {}
+
+    if (!frame) return true
+
+    const pathname = readIframePathname()
+    rememberRoutePrefix(pathname)
+    if (!knownRoutePrefix) {
+      discoverRoutePrefixFromDom()
+    }
+    const targetUrl = buildSessionUrl(opencodeBase, sid, pathname, {
+      fallbackPrefix: knownRoutePrefix,
+      serverUrl: resolveDefaultServerUrl(opencodeBase, getWindow()),
+    })
+    if (!targetUrl) {
+      return false
+    }
+
+    try {
+      if (frame.contentWindow?.location?.assign) {
+        frame.contentWindow.location.assign(targetUrl)
+      } else {
+        frame.src = targetUrl
+      }
+    } catch {
+      frame.src = targetUrl
+    }
+    return true
+  }
+
   function checkSessionChange() {
     if (destroyed) return
-    const detected = parseOpenCodeSessionId(readIframePathname())
+    const pathname = readIframePathname()
+    rememberRoutePrefix(pathname)
+    if (!knownRoutePrefix) {
+      discoverRoutePrefixFromDom()
+    }
+
+    const detected = parseOpenCodeSessionId(pathname)
+    if (pendingSessionId) {
+      if (detected === pendingSessionId) {
+        pendingSessionId = null
+      } else if (detected && detected !== currentSessionId) {
+        pendingSessionId = null
+      } else {
+        if (navigateToSession(pendingSessionId)) {
+          pendingSessionId = null
+        }
+        return
+      }
+    }
+
     if (detected !== currentSessionId) {
       currentSessionId = detected
       if (!projectPath) {
@@ -583,34 +804,8 @@ export function mountOpenCodeBridge(
     const sid = String(id ?? '').trim()
     if (!sid || destroyed) return
 
-    let navigatedViaClick = false
-    try {
-      const doc = getDocument()
-      if (doc?.querySelectorAll) {
-        const links = doc.querySelectorAll('a[href*="/session/"]')
-        for (const link of links) {
-          const href = link.getAttribute?.('href') || ''
-          if (parseOpenCodeSessionId(href) === sid) {
-            link.click?.()
-            navigatedViaClick = true
-            break
-          }
-        }
-      }
-    } catch {}
-
-    if (!navigatedViaClick && frame) {
-      const targetUrl = buildSessionUrl(opencodeBase, sid, readIframePathname())
-      try {
-        if (frame.contentWindow?.location?.assign) {
-          frame.contentWindow.location.assign(targetUrl)
-        } else {
-          frame.src = targetUrl
-        }
-      } catch {
-        frame.src = targetUrl
-      }
-    }
+    const navigated = navigateToSession(sid)
+    pendingSessionId = navigated ? null : sid
 
     if (currentSessionId !== sid) {
       currentSessionId = sid
@@ -674,9 +869,26 @@ export function mountOpenCodeBridge(
     sseRetryAfter = 0
     sseBackoffMs = SSE_MIN_RETRY_MS
     if (frame) {
-      const target = currentSessionId
-        ? buildSessionUrl(opencodeBase, currentSessionId, readIframePathname())
-        : rootUrl
+      const pathname = readIframePathname()
+      rememberRoutePrefix(pathname)
+      if (!knownRoutePrefix) {
+        discoverRoutePrefixFromDom()
+      }
+      let target = rootUrl
+      if (currentSessionId) {
+        const sessionUrl = buildSessionUrl(opencodeBase, currentSessionId, pathname, {
+          fallbackPrefix: knownRoutePrefix,
+          serverUrl: resolveDefaultServerUrl(opencodeBase, getWindow()),
+        })
+        if (sessionUrl) {
+          target = sessionUrl
+          pendingSessionId = null
+        } else {
+          pendingSessionId = currentSessionId
+        }
+      } else {
+        pendingSessionId = null
+      }
       frame.src = target
     }
     refreshSessions()
