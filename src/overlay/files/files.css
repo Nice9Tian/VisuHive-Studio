@@ -947,3 +947,146 @@
 /* 标题栏上的文件入口：谁在文件面板里，小头像叠在按钮右上角 */
 .yj-fm-entry-slot { position: absolute; right: -6px; top: -5px; display: flex; }
 .yj-fm-entry-slot:empty { display: none; }
+
+/* ---- 远程模式：错误条 / 加载态 / 受保护徽标 / 真实媒体预览 / 上传取消 ---- */
+.yj-fm-file-input {
+  position: absolute;
+  width: 0;
+  height: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.yj-fm-banner {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 10px 0;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--yj-danger) 35%, transparent);
+  background: color-mix(in srgb, var(--yj-danger) 10%, var(--yj-surface-solid));
+  color: var(--yj-danger);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.yj-fm-banner-msg {
+  flex: 1;
+  min-width: 0;
+  word-break: break-word;
+}
+.yj-fm-banner .yj-btn {
+  flex: none;
+  height: 22px;
+  padding: 0 7px;
+  font-size: 11.5px;
+  color: inherit;
+}
+
+.yj-fm-loading {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 40px 12px;
+  color: var(--yj-text-weak);
+  font-size: 12.5px;
+}
+.yj-fm-loading .yj-icon {
+  width: 18px;
+  height: 18px;
+  animation: yj-spin 0.9s linear infinite;
+}
+
+.yj-fm-lock {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--yj-text-weak);
+  flex: none;
+}
+.yj-fm-lock .yj-icon {
+  width: 12px;
+  height: 12px;
+}
+.yj-fm-card-lock {
+  position: absolute;
+  bottom: -1px;
+  right: -2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--yj-surface-solid);
+  border: 1px solid var(--yj-border);
+  box-shadow: 0 1px 2px #00000018;
+}
+.yj-fm-card.is-broken,
+.yj-fm-row.is-broken {
+  opacity: 0.65;
+}
+
+.yj-fm-card-acts .yj-ibtn:disabled,
+.yj-fm-acts .yj-ibtn:disabled,
+.yj-fm-selbar .yj-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
+.yj-fm-up-cancel {
+  width: 20px;
+  height: 20px;
+  margin-top: 2px;
+}
+.yj-fm-row .yj-fm-up-cancel {
+  margin-top: 0;
+}
+
+.yj-fm-pv-media {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: var(--yj-surface-sunken);
+}
+.yj-fm-pv-img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: 6px;
+  box-shadow: var(--yj-shadow-sm);
+  background: repeating-conic-gradient(var(--yj-border-weaker) 0% 25%, transparent 0% 50%) 50% / 14px 14px;
+}
+.yj-fm-pv-video {
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: 8px;
+  background: #000000;
+  outline: none;
+}
+.yj-fm-pv-audio {
+  width: min(320px, 100%);
+  margin-top: 6px;
+}
+.yj-fm-pv-trunc {
+  flex: none;
+  padding: 5px 12px;
+  font-size: 11.5px;
+  color: var(--yj-text-weak);
+  background: color-mix(in srgb, var(--yj-surface-sunken) 80%, transparent);
+  border-bottom: 1px solid var(--yj-border-weaker);
+}
+.yj-fm-pv-link {
+  text-decoration: none;
+  margin-top: 6px;
+}
+
+.yj-fm-hidden-btn.is-active {
+  background: var(--yj-active);
+  color: var(--yj-text);
+}
