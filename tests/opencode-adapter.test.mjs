@@ -9,6 +9,9 @@ import {
   buildSessionUrl,
   normalizeSessionList,
   extractProjectPath,
+  OPENCODE_EMBED_CHROME_CSS,
+  isBlockedOpenCodeShortcut,
+  injectEmbedChromeStyle,
   mountOpenCodeBridge,
 } from '../src/opencode/bridge.js'
 import {
@@ -861,5 +864,265 @@ test('createOpenCodeAdapter preserves mock mode fallback when opencodeBridge is 
     globalThis.document = prevDoc
     globalThis.DataTransfer = prevDT
     globalThis.DragEvent = prevDE
+  }
+})
+
+test('OPENCODE_EMBED_CHROME_CSS hides redundant OpenCode 2.4.4 chrome and expands chat panel', () => {
+  for (const selector of [
+    '[data-slot="titlebar-v2"]',
+    '[data-slot="vertical-tabs-sidebar"]',
+    '[data-slot="collapsed-sidebar-toggle"]',
+    '[data-session-title]',
+    '.session-header-fade',
+    '#review-panel',
+    '[data-slot="session-bottom-pane"]',
+    '#bottom-panel',
+    '[data-slot="session-review-toggle"]',
+    '[data-slot="session-review-panel-toggle"]',
+    '[data-slot="session-chat-panel"]',
+  ]) {
+    assert.ok(OPENCODE_EMBED_CHROME_CSS.includes(selector), `expected CSS to target ${selector}`)
+  }
+})
+
+test('isBlockedOpenCodeShortcut blocks hidden panel/sidebar hotkeys and allows normal editing keys', () => {
+  // Blocked shortcuts
+  assert.equal(isBlockedOpenCodeShortcut({ ctrlKey: true, altKey: true, key: 'r', code: 'KeyR' }), true)
+  assert.equal(isBlockedOpenCodeShortcut({ ctrlKey: true, metaKey: true, key: 'r', code: 'KeyR' }), true)
+  assert.equal(isBlockedOpenCodeShortcut({ ctrlKey: true, altKey: true, key: 't', code: 'KeyT' }), true)
+  assert.equal(isBlockedOpenCodeShortcut({ ctrlKey: true, altKey: true, key: 'p', code: 'KeyP' }), true)
+  assert.equal(isBlockedOpenCodeShortcut({ ctrlKey: true, key: '`', code: 'Backquote' }), true)
+  assert.equal(isBlockedOpenCodeShortcut({ ctrlKey: true, key: 'b', code: 'KeyB' }), true)
+  assert.equal(isBlockedOpenCodeShortcut({ metaKey: true, shiftKey: true, key: 'B', code: 'KeyB' }), true)
+  assert.equal(isBlockedOpenCodeShortcut({ ctrlKey: true, shiftKey: true, key: 'F', code: 'KeyF' }), true)
+  assert.equal(isBlockedOpenCodeShortcut({ metaKey: true, shiftKey: true, key: 'O', code: 'KeyO' }), true)
+  assert.equal(isBlockedOpenCodeShortcut({ ctrlKey: true, altKey: true, key: 'w', code: 'KeyW' }), true)
+
+  // Allowed normal keys
+  assert.equal(isBlockedOpenCodeShortcut({ ctrlKey: true, key: 'c', code: 'KeyC' }), false)
+  assert.equal(isBlockedOpenCodeShortcut({ ctrlKey: true, key: 'v', code: 'KeyV' }), false)
+  assert.equal(isBlockedOpenCodeShortcut({ ctrlKey: true, key: 'f', code: 'KeyF' }), false)
+  assert.equal(isBlockedOpenCodeShortcut({ key: 'Enter', code: 'Enter' }), false)
+  assert.equal(isBlockedOpenCodeShortcut({ key: 'r', code: 'KeyR' }), false)
+  assert.equal(isBlockedOpenCodeShortcut(null), false)
+})
+
+test('injectEmbedChromeStyle injects style idempotently into iframe document', () => {
+  const appended = []
+  const byId = new Map()
+  const fakeDoc = {
+    head: {
+      appendChild(el) {
+        appended.push(el)
+        if (el.id) byId.set(el.id, el)
+      },
+    },
+    getElementById(id) {
+      return byId.get(id) || null
+    },
+    createElement(tag) {
+      return { tagName: tag.toUpperCase(), id: '', textContent: '' }
+    },
+  }
+
+  assert.equal(injectEmbedChromeStyle(fakeDoc), true)
+  assert.equal(appended.length, 1)
+  assert.equal(appended[0].id, 'yj-oc-embed-chrome')
+  assert.equal(appended[0].textContent, OPENCODE_EMBED_CHROME_CSS)
+
+  // Second call updates in-place without duplicating <style>
+  assert.equal(injectEmbedChromeStyle(fakeDoc), true)
+  assert.equal(appended.length, 1)
+
+  // Null/invalid doc returns false safely
+  assert.equal(injectEmbedChromeStyle(null), false)
+})
+
+test('mountOpenCodeBridge renders centered titlebar, injects chrome CSS, and intercepts blocked hotkeys on load', async () => {
+  const prevDoc = globalThis.document
+  const makeNode = (tag) => {
+    const attrs = new Map()
+    const listeners = new Map()
+    const children = []
+    return {
+      tagName: tag.toUpperCase(),
+      className: '',
+      textContent: '',
+      hidden: false,
+      children,
+      attrs,
+      listeners,
+      setAttribute(k, v) {
+        attrs.set(k, String(v))
+      },
+      getAttribute(k) {
+        return attrs.get(k) ?? null
+      },
+      appendChild(child) {
+        children.push(child)
+        return child
+      },
+      replaceChildren(...els) {
+        children.length = 0
+        children.push(...els)
+      },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, [])
+        listeners.get(type).push(fn)
+      },
+      removeEventListener(type, fn) {
+        const list = listeners.get(type)
+        if (!list) return
+        const idx = list.indexOf(fn)
+        if (idx >= 0) list.splice(idx, 1)
+      },
+      dispatch(type, ev = {}) {
+        for (const fn of listeners.get(type) || []) fn(ev)
+      },
+    }
+  }
+
+  const hostDoc = {
+    visibilityState: 'visible',
+    createElement: makeNode,
+    addEventListener() {},
+    removeEventListener() {},
+  }
+  globalThis.document = hostDoc
+
+  const root = makeNode('div')
+  root.ownerDocument = hostDoc
+
+  // Fake iframe document & window
+  const iframeStyles = new Map()
+  const iframeDocListeners = new Map()
+  const iframeDoc = {
+    documentElement: { dataset: {} },
+    head: {
+      appendChild(el) {
+        iframeStyles.set(el.id, el)
+      },
+    },
+    getElementById(id) {
+      return iframeStyles.get(id) || null
+    },
+    createElement(tag) {
+      return { tagName: tag.toUpperCase(), id: '', textContent: '' }
+    },
+    querySelector() {
+      return null
+    },
+    querySelectorAll() {
+      return []
+    },
+    addEventListener(type, fn) {
+      if (!iframeDocListeners.has(type)) iframeDocListeners.set(type, [])
+      iframeDocListeners.get(type).push(fn)
+    },
+    removeEventListener(type, fn) {
+      const list = iframeDocListeners.get(type)
+      if (!list) return
+      const idx = list.indexOf(fn)
+      if (idx >= 0) list.splice(idx, 1)
+    },
+  }
+  const iframeWinListeners = new Map()
+  const iframeWin = {
+    location: {
+      origin: 'http://localhost:5173',
+      pathname: '/opencode/server/abc/session/ses_title_1',
+      assign() {},
+    },
+    document: iframeDoc,
+    addEventListener(type, fn) {
+      if (!iframeWinListeners.has(type)) iframeWinListeners.set(type, [])
+      iframeWinListeners.get(type).push(fn)
+    },
+    removeEventListener(type, fn) {
+      const list = iframeWinListeners.get(type)
+      if (!list) return
+      const idx = list.indexOf(fn)
+      if (idx >= 0) list.splice(idx, 1)
+    },
+  }
+
+  const fakeFetch = async (url) => {
+    if (String(url).endsWith('/api/session')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => [{ id: 'ses_title_1', title: 'Phase 3A: 商业计划书', time: { updated: Date.now() } }],
+      }
+    }
+    return { ok: true, status: 200, json: async () => ({ worktree: '/workspace/demo' }) }
+  }
+
+  let bridge
+  try {
+    bridge = mountOpenCodeBridge(root, {
+      config: { opencodeBase: '/opencode' },
+      fetchImpl: fakeFetch,
+      EventSourceImpl: null,
+      pollIntervalMs: 0,
+      sessionCheckIntervalMs: 0,
+    })
+
+    const wrap = root.children[0]
+    assert.equal(wrap.className, 'yj-oc-bridge')
+    const titlebar = wrap.children[0]
+    assert.equal(titlebar.className, 'yj-oc-titlebar')
+    const titleText = titlebar.children[0]
+    assert.equal(titleText.className, 'yj-oc-titlebar-text')
+    const frame = wrap.children[2]
+    assert.equal(frame.className, 'yj-oc-frame')
+
+    // Wire fake same-origin iframe document/window and trigger load
+    frame.contentDocument = iframeDoc
+    frame.contentWindow = iframeWin
+    await bridge.ready
+    frame.dispatch('load')
+
+    // Titlebar reflects active session title without any interactive rename input
+    assert.equal(titleText.textContent, 'Phase 3A: 商业计划书')
+    assert.equal(titlebar.children.length, 1)
+
+    // Style injected into iframe document
+    assert.ok(iframeStyles.has('yj-oc-embed-chrome'))
+
+    // Blocked shortcut prevented on iframe window
+    let prevented = false
+    let stopped = false
+    const ev = {
+      ctrlKey: true,
+      altKey: true,
+      key: 't',
+      code: 'KeyT',
+      preventDefault() {
+        prevented = true
+      },
+      stopImmediatePropagation() {
+        stopped = true
+      },
+      stopPropagation() {},
+    }
+    for (const fn of iframeWinListeners.get('keydown') || []) fn(ev)
+    assert.equal(prevented, true)
+    assert.equal(stopped, true)
+
+    // Normal shortcut not prevented
+    let normalPrevented = false
+    const normalEv = {
+      ctrlKey: true,
+      key: 'c',
+      code: 'KeyC',
+      preventDefault() {
+        normalPrevented = true
+      },
+    }
+    for (const fn of iframeWinListeners.get('keydown') || []) fn(normalEv)
+    assert.equal(normalPrevented, false)
+  } finally {
+    bridge?.destroy()
+    globalThis.document = prevDoc
   }
 })

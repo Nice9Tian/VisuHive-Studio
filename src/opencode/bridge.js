@@ -7,6 +7,119 @@ const DEFAULT_SESSION_CHECK_MS = 500
 const SSE_MIN_RETRY_MS = 15_000
 const SSE_MAX_RETRY_MS = 60_000
 const THEME_STORAGE_KEY = 'opencode-color-scheme'
+const EMBED_CHROME_STYLE_ID = 'yj-oc-embed-chrome'
+
+/**
+ * CSS injected into the same-origin OpenCode 2.4.4 iframe to hide redundant
+ * chrome (top tab bar, session breadcrumb header, left sidebar, right/bottom
+ * review/terminal/file panels, and panel toggles) and expand the chat column.
+ */
+export const OPENCODE_EMBED_CHROME_CSS = `
+:root {
+  --shell-top-inset: 0px !important;
+  --shell-inline-inset: 0px !important;
+  --shell-bottom-inset: 0px !important;
+}
+
+header[data-slot="titlebar-v2"],
+[data-slot="titlebar-v2"],
+[data-slot="vertical-tabs-sidebar"],
+[data-slot="collapsed-sidebar-toggle"],
+[data-session-title],
+.session-header-fade,
+[data-slot="session-location-bar"],
+#review-panel,
+aside#review-panel,
+[data-slot="session-bottom-pane"],
+#bottom-panel,
+[data-slot="session-review-toggle"],
+[data-slot="session-review-panel-toggle"],
+[data-pane-row] > [data-component="resize-handle"] {
+  display: none !important;
+}
+
+[data-pane-row] {
+  gap: 0 !important;
+}
+
+[data-pane-row] > [data-slot="session-chat-panel"] {
+  flex: 1 1 100% !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+`.trim()
+
+/**
+ * Return true if a keyboard event inside the embedded OpenCode iframe matches
+ * a shortcut for a hidden panel or workspace chrome feature (review, terminal,
+ * file browser, internal sidebar, global search, project switcher, tab close).
+ */
+export function isBlockedOpenCodeShortcut(event) {
+  if (!event || typeof event !== 'object') return false
+  const key = typeof event.key === 'string' ? event.key.toLowerCase() : ''
+  const code = typeof event.code === 'string' ? event.code : ''
+  const ctrl = !!event.ctrlKey
+  const alt = !!event.altKey
+  const meta = !!event.metaKey
+  const shift = !!event.shiftKey
+  const mod = ctrl || meta
+
+  // Ctrl+Alt+R / Ctrl+Meta+R (review), T (terminal), P (open file)
+  if (ctrl && (alt || meta) && !shift) {
+    if (key === 'r' || key === 't' || key === 'p' || code === 'KeyR' || code === 'KeyT' || code === 'KeyP') {
+      return true
+    }
+  }
+
+  // Ctrl+` (toggle bottom/side terminal)
+  if (ctrl && !alt && !meta && (key === '`' || code === 'Backquote')) {
+    return true
+  }
+
+  // Mod+B / Mod+Shift+B (OpenCode sidebar / browse)
+  if (mod && !alt && (key === 'b' || code === 'KeyB')) {
+    return true
+  }
+
+  // Mod+Shift+F (OpenCode global session search) & Mod+Shift+O (project switcher)
+  if (mod && shift && !alt && (key === 'f' || key === 'o' || code === 'KeyF' || code === 'KeyO')) {
+    return true
+  }
+
+  // Mod+Alt+W (close OpenCode session tab)
+  if (mod && alt && !shift && (key === 'w' || code === 'KeyW')) {
+    return true
+  }
+
+  return false
+}
+
+/**
+ * Inject (or update) the embedded chrome-cleanup stylesheet inside an OpenCode
+ * iframe document. Idempotent and safe to call on every iframe load.
+ */
+export function injectEmbedChromeStyle(doc, cssText = OPENCODE_EMBED_CHROME_CSS) {
+  if (!doc || typeof doc.createElement !== 'function') return false
+  try {
+    let styleEl = typeof doc.getElementById === 'function' ? doc.getElementById(EMBED_CHROME_STYLE_ID) : null
+    if (!styleEl) {
+      styleEl = doc.createElement('style')
+      styleEl.id = EMBED_CHROME_STYLE_ID
+      const target = doc.head || doc.documentElement
+      if (!target || typeof target.appendChild !== 'function') return false
+      target.appendChild(styleEl)
+    }
+    if (styleEl.textContent !== cssText) {
+      styleEl.textContent = cssText
+    }
+    return true
+  } catch {
+    return false
+  }
+}
 
 function escapeRegExp(s) {
   return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -397,6 +510,8 @@ export function mountOpenCodeBridge(
 
   let destroyed = false
   let frame = null
+  let titlebarEl = null
+  let titlebarTextEl = null
   let bannerEl = null
   let bannerMsgEl = null
   let sessions = []
@@ -429,6 +544,30 @@ export function mountOpenCodeBridge(
     }
   }
 
+  const resolveCurrentTitle = () => {
+    if (currentSessionId) {
+      const found = sessions.find((s) => s.id === currentSessionId)
+      if (found?.title) return found.title
+    }
+    try {
+      const titleNode = getDocument()?.querySelector?.('[data-session-title] .session-header-title')
+      const text = titleNode?.textContent?.trim()
+      if (text) return text
+    } catch {}
+    return '会话'
+  }
+
+  const updateTitleBar = () => {
+    if (!titlebarTextEl) return
+    const title = resolveCurrentTitle()
+    if (titlebarTextEl.textContent !== title) {
+      titlebarTextEl.textContent = title
+    }
+    if (typeof titlebarTextEl.setAttribute === 'function') {
+      titlebarTextEl.setAttribute('title', title)
+    }
+  }
+
   const pushToShell = () => {
     const updater = shell?.setLiveSessions || shell?.setSessions
     if (typeof updater === 'function') {
@@ -442,6 +581,7 @@ export function mountOpenCodeBridge(
     if (label && typeof shell?.setProjectLabel === 'function') {
       shell.setProjectLabel(label)
     }
+    updateTitleBar()
   }
 
   const setBanner = (errorText) => {
@@ -502,12 +642,22 @@ export function mountOpenCodeBridge(
     bannerEl.appendChild(info)
     bannerEl.appendChild(acts)
 
+    titlebarEl = doc.createElement('header')
+    titlebarEl.className = 'yj-oc-titlebar'
+    titlebarEl.setAttribute('data-oc-titlebar', '')
+    titlebarTextEl = doc.createElement('span')
+    titlebarTextEl.className = 'yj-oc-titlebar-text'
+    titlebarTextEl.setAttribute('data-oc-titlebar-text', '')
+    titlebarTextEl.textContent = '会话'
+    titlebarEl.appendChild(titlebarTextEl)
+
     frame = doc.createElement('iframe')
     frame.className = 'yj-oc-frame'
     frame.title = 'OpenCode'
     frame.setAttribute('allow', 'clipboard-read; clipboard-write')
     frame.src = rootUrl
 
+    wrap.appendChild(titlebarEl)
     wrap.appendChild(bannerEl)
     wrap.appendChild(frame)
     root.replaceChildren(wrap)
@@ -633,6 +783,7 @@ export function mountOpenCodeBridge(
 
   function checkSessionChange() {
     if (destroyed) return
+    injectEmbedChromeStyle(getDocument())
     const pathname = readIframePathname()
     rememberRoutePrefix(pathname)
     if (!knownRoutePrefix) {
@@ -660,6 +811,8 @@ export function mountOpenCodeBridge(
       }
       pushToShell()
       notifySessionListeners(currentSessionId)
+    } else {
+      updateTitleBar()
     }
   }
 
@@ -899,23 +1052,47 @@ export function mountOpenCodeBridge(
       if (destroyed) return
       detachIframeListeners()
       syncThemeToIframe()
+      const doc = getDocument()
+      injectEmbedChromeStyle(doc)
       try {
         const win = frame.contentWindow
+        const onNav = () => checkSessionChange()
+        const onKeyDown = (event) => {
+          if (isBlockedOpenCodeShortcut(event)) {
+            event.preventDefault?.()
+            event.stopImmediatePropagation?.()
+            event.stopPropagation?.()
+          }
+        }
+        const cleanups = []
         if (win?.addEventListener) {
-          const onNav = () => checkSessionChange()
           win.addEventListener('popstate', onNav)
           win.addEventListener('hashchange', onNav)
-          detachIframeListeners = () => {
+          win.addEventListener('keydown', onKeyDown, true)
+          cleanups.push(() => {
             try {
               win.removeEventListener('popstate', onNav)
               win.removeEventListener('hashchange', onNav)
+              win.removeEventListener('keydown', onKeyDown, true)
             } catch {}
-          }
+          })
+        }
+        if (doc?.addEventListener) {
+          doc.addEventListener('keydown', onKeyDown, true)
+          cleanups.push(() => {
+            try {
+              doc.removeEventListener('keydown', onKeyDown, true)
+            } catch {}
+          })
+        }
+        detachIframeListeners = () => {
+          for (const fn of cleanups) fn()
         }
       } catch {
         detachIframeListeners = () => {}
       }
       checkSessionChange()
+      updateTitleBar()
     })
   }
 
