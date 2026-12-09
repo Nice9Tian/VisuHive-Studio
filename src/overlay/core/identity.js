@@ -19,15 +19,33 @@ function saveIdentity(v) {
   } catch {}
 }
 
-export function promptIdentity(ctx, { initial = '' } = {}) {
+export function promptIdentity(ctx, { initial = '', takenColors, online: previewOnline } = {}) {
   const { host, store } = ctx
   return new Promise((resolve) => {
     const removeStyle = host.addStyle(css)
     const wrap = document.createElement('div')
     wrap.className = 'yj-id-scrim'
-    const taken = store.takenColors()
+    const taken = new Set(store.takenColors())
+    if (takenColors) {
+      for (const c of takenColors) {
+        if (Number.isInteger(c)) taken.add(c)
+      }
+    }
+    const onlineById = new Map()
+    if (Array.isArray(previewOnline)) {
+      for (const p of previewOnline) {
+        if (p && typeof p.name === 'string') {
+          onlineById.set(p.id || p.name, p)
+          if (Number.isInteger(p.colorIdx)) taken.add(p.colorIdx)
+        }
+      }
+    }
+    for (const p of store.list()) {
+      onlineById.set(p.id, p)
+      if (Number.isInteger(p.colorIdx)) taken.add(p.colorIdx)
+    }
+    const online = [...onlineById.values()]
     const colorIdx = assignColor(taken)
-    const online = store.list()
     const owner = new Map(online.map((p) => [p.colorIdx, p.name]))
     // 色条：我的那格描边；别人占着的变淡，悬停说明被谁占了
     const swatch = (_, i) =>
