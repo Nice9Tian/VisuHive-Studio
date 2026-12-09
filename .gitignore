@@ -9,3 +9,5 @@ tmp.*/
 *.log
 __pycache__/
 *.pyc
+opencode-embed/work/
+opencode-embed/dist/

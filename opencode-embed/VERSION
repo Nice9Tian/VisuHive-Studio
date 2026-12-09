@@ -1,0 +1,4 @@
+UPSTREAM_REPO=https://github.com/anomalyco/opencode.git
+UPSTREAM_TAG=v2.4.4
+UPSTREAM_COMMIT=5b84793faccfc258d866080ae3d9bdc3586c6ae9
+BUN_VERSION=1.4.4

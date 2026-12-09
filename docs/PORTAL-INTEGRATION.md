@@ -131,6 +131,14 @@ Why each directive is needed (grounded in the codebase):
 - `GET <portal-prefix>/opencode/api/project` / `GET <portal-prefix>/opencode/api/path`: optional worktree discovery (404 is tolerated gracefully; falls back to session `directory`).
 - `GET <portal-prefix>/opencode/api/event`: optional SSE stream for session changes; on error/503, the bridge closes the stream silently and falls back to 10-second polling while the tab is visible.
 
+### OpenCode Native Embed & Studio Skin (`opencode-embed/`)
+
+VisuHive-Studio embeds OpenCode with `?embed=yj-studio&skin=studio&theme=<light|dark>` (while the **在新标签打开** action opens clean `<portal-prefix>/opencode/` without embed parameters) and synchronizes live theme changes via same-origin `postMessage({ type: 'yj-studio:theme', theme })`.
+
+- **Reproducible build**: Run `./opencode-embed/build.sh` to clone the pinned upstream tag (`opencode-embed/VERSION`), apply `opencode-embed/patches/0001-embed-yj-studio-skin.patch`, build `@opencode/app` into `opencode-embed/dist/`, and verify portal rewrite compatibility (`/_assets/`, base-path rewrite, DOMPurify `beforeSanitizeAttributes` hook, and service-worker strip).
+- **Graceful fallback**: When the patched OpenCode web bundle is deployed, it sets `<html data-embed="yj-studio" data-skin="studio">` and natively unmounts redundant IDE chrome/hotkeys; `src/opencode/bridge.js` detects `data-embed="yj-studio"` and skips its fallback CSS/keydown injection. Against stock OpenCode 2.4.4, the bridge keeps its fallback chrome cleanup automatically.
+- **Owner deployment**: Install the built `opencode-embed/dist/` as a root-owned, read-only directory (`root:root`, `0755`/`0644`) and point the portal's static OpenCode web server (`ocweb`) at it; no portal proxy rewrite changes are needed. See `opencode-embed/README.md` for rebase instructions.
+
 ### Files API (`desktop-files`) Endpoint Details
 
 All `/api/*` calls include `X-Desktop-Files: 1` and `credentials: 'same-origin'`:

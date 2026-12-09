@@ -6,11 +6,13 @@ import {
   parseOpenCodeSessionId,
   encodeOpenCodeServerKey,
   extractRoutePrefix,
+  appendEmbedParams,
   buildSessionUrl,
   normalizeSessionList,
   extractProjectPath,
   OPENCODE_EMBED_CHROME_CSS,
   isBlockedOpenCodeShortcut,
+  isNativeEmbedDocument,
   injectEmbedChromeStyle,
   mountOpenCodeBridge,
 } from '../src/opencode/bridge.js'
@@ -475,19 +477,27 @@ test('mountOpenCodeBridge preserves /server/<key> on 2nd switch, extracts from D
     // must preserve `/server/<key>` instead of falling back to `${base}/session/ses_2`
     dom.setLinks([])
     bridge.openSession('ses_2')
-    assert.deepEqual(dom.assignedUrls, [`${base}/server/${key}/session/ses_2`])
+    assert.deepEqual(dom.assignedUrls, [
+      `${base}/server/${key}/session/ses_2?embed=yj-studio&skin=studio&theme=light`,
+    ])
 
     // Iframe leaves session route (e.g. goes to `/settings`) with no DOM links;
     // cached `/server/<key>` prefix is still used for subsequent switches
     dom.setPathname(`${base}/settings`)
     dom.setLinks([])
     bridge.openSession('ses_3')
-    assert.equal(dom.assignedUrls[1], `${base}/server/${key}/session/ses_3`)
+    assert.equal(
+      dom.assignedUrls[1],
+      `${base}/server/${key}/session/ses_3?embed=yj-studio&skin=studio&theme=light`,
+    )
 
     // reload() while on a non-session route with cached prefix reloads the valid `/server/<key>/session/ses_3` URL
     dom.setPathname(`${base}/`)
     bridge.reload()
-    assert.equal(dom.getFrame().src, `${base}/server/${key}/session/ses_3`)
+    assert.equal(
+      dom.getFrame().src,
+      `${base}/server/${key}/session/ses_3?embed=yj-studio&skin=studio&theme=light`,
+    )
   } finally {
     bridge.destroy()
     globalThis.document = prevDoc
@@ -517,7 +527,9 @@ test('mountOpenCodeBridge extracts /server/<key> from unrelated DOM link when ta
     await bridge.ready
     bridge.openSession('ses_target')
     assert.deepEqual(dom.clickedHrefs, [])
-    assert.deepEqual(dom.assignedUrls, [`${base}/server/${key}/session/ses_target`])
+    assert.deepEqual(dom.assignedUrls, [
+      `${base}/server/${key}/session/ses_target?embed=yj-studio&skin=studio&theme=light`,
+    ])
   } finally {
     bridge.destroy()
     globalThis.document = prevDoc
@@ -551,18 +563,26 @@ test('mountOpenCodeBridge derives /server/<key> from origin + opencodeBase on fi
     // Even with zero `<a>` links in DOM (e.g. button-based sidebar or collapsed sidebar),
     // first click derives valid `/server/<base64url(origin + base)>/session/<id>` immediately
     bridge.openSession('ses_btn_only')
-    assert.deepEqual(dom.assignedUrls, [`${base}/server/${derivedKey}/session/ses_btn_only`])
+    assert.deepEqual(dom.assignedUrls, [
+      `${base}/server/${derivedKey}/session/ses_btn_only?embed=yj-studio&skin=studio&theme=light`,
+    ])
 
     // reload() while back on `${base}/` also builds a valid `/server/<key>/session/<id>` URL
     dom.setPathname(`${base}/`)
     bridge.reload()
-    assert.equal(dom.getFrame().src, `${base}/server/${derivedKey}/session/ses_btn_only`)
+    assert.equal(
+      dom.getFrame().src,
+      `${base}/server/${derivedKey}/session/ses_btn_only?embed=yj-studio&skin=studio&theme=light`,
+    )
 
     // Observed pathname/DOM prefix still takes precedence over derived serverUrl
     const observedKey = encodeOpenCodeServerKey(origin)
     dom.setPathname(`${base}/server/${observedKey}/session/ses_btn_only`)
     bridge.openSession('ses_observed_wins')
-    assert.equal(dom.assignedUrls[1], `${base}/server/${observedKey}/session/ses_observed_wins`)
+    assert.equal(
+      dom.assignedUrls[1],
+      `${base}/server/${observedKey}/session/ses_observed_wins?embed=yj-studio&skin=studio&theme=light`,
+    )
   } finally {
     bridge.destroy()
     globalThis.document = prevDoc
@@ -594,17 +614,19 @@ test('mountOpenCodeBridge never navigates to invalid /session/<id> when neither 
     // First click while iframe is on `${base}/` with no DOM links yet: must NOT navigate to `${base}/session/ses_early`
     bridge.openSession('ses_early')
     assert.deepEqual(dom.assignedUrls, [])
-    assert.equal(dom.getFrame().src, `${base}/`)
+    assert.equal(dom.getFrame().src, `${base}/?embed=yj-studio&skin=studio&theme=light`)
     assert.equal(bridge.getSessionId(), 'ses_early')
 
     // reload() before prefix is known must stay on `${base}/`, never `${base}/session/ses_early`
     bridge.reload()
-    assert.equal(dom.getFrame().src, `${base}/`)
+    assert.equal(dom.getFrame().src, `${base}/?embed=yj-studio&skin=studio&theme=light`)
 
     // Once iframe finishes loading and renders a `/server/<key>` link, pending navigation completes automatically
     dom.setLinks([`${base}/server/${key}/session/ses_unrelated`])
     dom.fireIframeLoad()
-    assert.deepEqual(dom.assignedUrls, [`${base}/server/${key}/session/ses_early`])
+    assert.deepEqual(dom.assignedUrls, [
+      `${base}/server/${key}/session/ses_early?embed=yj-studio&skin=studio&theme=light`,
+    ])
   } finally {
     bridge.destroy()
     globalThis.document = prevDoc
@@ -1124,5 +1146,291 @@ test('mountOpenCodeBridge renders centered titlebar, injects chrome CSS, and int
   } finally {
     bridge?.destroy()
     globalThis.document = prevDoc
+  }
+})
+
+test('appendEmbedParams adds embed, skin, and theme while preserving query and hash', () => {
+  assert.equal(
+    appendEmbedParams('/yj-studio/vihe/opencode/', 'dark'),
+    '/yj-studio/vihe/opencode/?embed=yj-studio&skin=studio&theme=dark',
+  )
+  assert.equal(
+    appendEmbedParams('/opencode/server/abc/session/ses_1?foo=bar#msg-2', 'light'),
+    '/opencode/server/abc/session/ses_1?foo=bar&embed=yj-studio&skin=studio&theme=light#msg-2',
+  )
+  assert.equal(
+    appendEmbedParams('https://visuhive.com/yj-studio/opencode/?theme=light&keep=1#top', 'dark'),
+    'https://visuhive.com/yj-studio/opencode/?theme=dark&keep=1&embed=yj-studio&skin=studio#top',
+  )
+  assert.equal(appendEmbedParams('', 'dark'), '')
+  assert.equal(appendEmbedParams(null, 'dark'), null)
+
+  assert.equal(
+    buildSessionUrl('/opencode', 'ses_9', '/opencode/server/k1/session/ses_1', { embedTheme: 'dark' }),
+    '/opencode/server/k1/session/ses_9?embed=yj-studio&skin=studio&theme=dark',
+  )
+})
+
+test('injectEmbedChromeStyle skips and removes fallback style when data-embed="yj-studio" is present', () => {
+  const byId = new Map()
+  let removedCount = 0
+  const fakeDoc = {
+    documentElement: { dataset: {} },
+    head: {
+      appendChild(el) {
+        if (el.id) byId.set(el.id, el)
+      },
+    },
+    getElementById(id) {
+      return byId.get(id) || null
+    },
+    createElement(tag) {
+      const el = {
+        tagName: tag.toUpperCase(),
+        id: '',
+        textContent: '',
+        remove() {
+          removedCount++
+          byId.delete(this.id)
+        },
+      }
+      return el
+    },
+  }
+
+  // Stock OpenCode: injects fallback style
+  assert.equal(isNativeEmbedDocument(fakeDoc), false)
+  assert.equal(injectEmbedChromeStyle(fakeDoc), true)
+  assert.ok(byId.has('yj-oc-embed-chrome'))
+
+  // Native Route A embed: removes existing fallback style and skips re-injection
+  fakeDoc.documentElement.dataset.embed = 'yj-studio'
+  assert.equal(isNativeEmbedDocument(fakeDoc), true)
+  assert.equal(injectEmbedChromeStyle(fakeDoc), false)
+  assert.equal(removedCount, 1)
+  assert.equal(byId.has('yj-oc-embed-chrome'), false)
+  assert.equal(injectEmbedChromeStyle(fakeDoc), false)
+  assert.equal(byId.has('yj-oc-embed-chrome'), false)
+})
+
+test('mountOpenCodeBridge supports Route A initialTheme, postMessage theme sync, native embed bypass, clean openBtn URL, and titlebar fallback', async () => {
+  const prevDoc = globalThis.document
+  const prevWin = globalThis.window
+  const prevLoc = globalThis.location
+
+  const openedWindows = []
+  const makeNode = (tag) => {
+    const attrs = new Map()
+    const listeners = new Map()
+    const children = []
+    return {
+      tagName: tag.toUpperCase(),
+      className: '',
+      textContent: '',
+      hidden: false,
+      children,
+      attrs,
+      listeners,
+      setAttribute(k, v) {
+        attrs.set(k, String(v))
+      },
+      getAttribute(k) {
+        return attrs.get(k) ?? null
+      },
+      appendChild(child) {
+        children.push(child)
+        return child
+      },
+      replaceChildren(...els) {
+        children.length = 0
+        children.push(...els)
+      },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, [])
+        listeners.get(type).push(fn)
+      },
+      removeEventListener(type, fn) {
+        const list = listeners.get(type)
+        if (!list) return
+        const idx = list.indexOf(fn)
+        if (idx >= 0) list.splice(idx, 1)
+      },
+      dispatch(type, ev = {}) {
+        for (const fn of listeners.get(type) || []) fn(ev)
+      },
+    }
+  }
+
+  const hostDoc = {
+    visibilityState: 'visible',
+    createElement: makeNode,
+    addEventListener() {},
+    removeEventListener() {},
+  }
+  globalThis.document = hostDoc
+  globalThis.location = { origin: 'https://studio.example' }
+  globalThis.window = {
+    open(url, target, features) {
+      openedWindows.push({ url, target, features })
+    },
+  }
+
+  const root = makeNode('div')
+  root.ownerDocument = hostDoc
+
+  const postedMessages = []
+  const iframeStyles = new Map()
+  const iframeDocListeners = new Map()
+  let domSessionTitle = 'DOM 回退标题'
+  const iframeDoc = {
+    documentElement: { dataset: { embed: 'yj-studio', skin: 'studio' } },
+    head: {
+      appendChild(el) {
+        iframeStyles.set(el.id, el)
+      },
+    },
+    getElementById(id) {
+      return iframeStyles.get(id) || null
+    },
+    createElement(tag) {
+      return { tagName: tag.toUpperCase(), id: '', textContent: '', remove() { iframeStyles.delete(this.id) } }
+    },
+    querySelector(sel) {
+      if (domSessionTitle && sel.includes('data-session-title')) {
+        return { textContent: domSessionTitle }
+      }
+      return null
+    },
+    querySelectorAll() {
+      return []
+    },
+    addEventListener(type, fn) {
+      if (!iframeDocListeners.has(type)) iframeDocListeners.set(type, [])
+      iframeDocListeners.get(type).push(fn)
+    },
+    removeEventListener(type, fn) {
+      const list = iframeDocListeners.get(type)
+      if (!list) return
+      const idx = list.indexOf(fn)
+      if (idx >= 0) list.splice(idx, 1)
+    },
+  }
+
+  const iframeWinListeners = new Map()
+  let iframePathname = '/yj-studio/opencode/server/abc/session/ses_unknown'
+  const iframeWin = {
+    location: {
+      origin: 'https://studio.example',
+      get pathname() {
+        return iframePathname
+      },
+      assign(url) {
+        iframePathname = url
+      },
+    },
+    document: iframeDoc,
+    postMessage(payload, targetOrigin) {
+      postedMessages.push({ payload, targetOrigin })
+    },
+    addEventListener(type, fn) {
+      if (!iframeWinListeners.has(type)) iframeWinListeners.set(type, [])
+      iframeWinListeners.get(type).push(fn)
+    },
+    removeEventListener(type, fn) {
+      const list = iframeWinListeners.get(type)
+      if (!list) return
+      const idx = list.indexOf(fn)
+      if (idx >= 0) list.splice(idx, 1)
+    },
+  }
+
+  const fakeFetch = async (url) => {
+    if (String(url).endsWith('/api/session')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => [{ id: 'ses_rest', title: 'REST 权威标题', time: { updated: Date.now() } }],
+      }
+    }
+    return { ok: true, status: 200, json: async () => ({ worktree: '/workspace/demo' }) }
+  }
+
+  let bridge
+  try {
+    bridge = mountOpenCodeBridge(root, {
+      config: { opencodeBase: '/yj-studio/opencode' },
+      initialTheme: 'dark',
+      fetchImpl: fakeFetch,
+      EventSourceImpl: null,
+      pollIntervalMs: 0,
+      sessionCheckIntervalMs: 0,
+    })
+
+    const wrap = root.children[0]
+    const titlebar = wrap.children[0]
+    const titleText = titlebar.children[0]
+    const banner = wrap.children[1]
+    const frame = wrap.children[2]
+
+    // Initial iframe src includes Route A embed params with initialTheme
+    assert.equal(frame.src, '/yj-studio/opencode/?embed=yj-studio&skin=studio&theme=dark')
+
+    // "在新标签打开" button opens clean rootUrl WITHOUT embed/skin/theme params
+    const acts = banner.children[1]
+    const openBtn = acts.children[1]
+    assert.equal(openBtn.textContent, '在新标签打开')
+    openBtn.dispatch('click')
+    assert.deepEqual(openedWindows, [
+      { url: '/yj-studio/opencode/', target: '_blank', features: 'noopener' },
+    ])
+
+    // Wire native Route A iframe and fire load
+    frame.contentDocument = iframeDoc
+    frame.contentWindow = iframeWin
+    await bridge.ready
+    frame.dispatch('load')
+
+    // Native embed skips fallback CSS injection and keydown listeners
+    assert.equal(iframeStyles.has('yj-oc-embed-chrome'), false)
+    assert.equal((iframeWinListeners.get('keydown') || []).length, 0)
+    assert.equal((iframeDocListeners.get('keydown') || []).length, 0)
+
+    // Theme synced via both data-color-scheme and same-origin postMessage (never '*')
+    assert.equal(iframeDoc.documentElement.dataset.colorScheme, 'dark')
+    assert.deepEqual(postedMessages[postedMessages.length - 1], {
+      payload: { type: 'yj-studio:theme', theme: 'dark' },
+      targetOrigin: 'https://studio.example',
+    })
+
+    // Live theme toggle posts updated theme with same-origin targetOrigin
+    bridge.syncTheme('light')
+    assert.equal(iframeDoc.documentElement.dataset.colorScheme, 'light')
+    assert.deepEqual(postedMessages[postedMessages.length - 1], {
+      payload: { type: 'yj-studio:theme', theme: 'light' },
+      targetOrigin: 'https://studio.example',
+    })
+    for (const msg of postedMessages) {
+      assert.notEqual(msg.targetOrigin, '*')
+    }
+
+    // Titlebar resolution: falls back to [data-session-title] DOM when session isn't in REST list
+    assert.equal(titleText.textContent, 'DOM 回退标题')
+
+    // Defaults to '会话' when neither REST nor DOM has a title
+    domSessionTitle = ''
+    frame.dispatch('load')
+    assert.equal(titleText.textContent, '会话')
+
+    // Prefers REST/SSE session title when session matches
+    domSessionTitle = 'DOM 应被覆盖'
+    iframePathname = '/yj-studio/opencode/server/abc/session/ses_rest'
+    frame.dispatch('load')
+    assert.equal(titleText.textContent, 'REST 权威标题')
+    assert.equal(titlebar.children.length, 1)
+  } finally {
+    bridge?.destroy()
+    globalThis.document = prevDoc
+    globalThis.window = prevWin
+    globalThis.location = prevLoc
   }
 })
