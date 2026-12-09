@@ -6,6 +6,12 @@ import './shell.css'
 import { normalizeSameOriginPath } from '../config.js'
 import { sessions, project } from '../replica/data.js'
 import { colorStyle, initialOf } from '../overlay/core/palette.js'
+import {
+  createInitialDraftsState,
+  fetchPromptCutDrafts,
+  applyDraftsSnapshot,
+  planOpenDraft,
+} from './drafts.js'
 
 const VALID_TOOLS = ['opencode', 'promptcut', 'canvas']
 const VALID_NAVS = ['flat', 'rail']
@@ -58,12 +64,6 @@ const DEFAULT_PC_SECTIONS = [
   { id: 'effects', label: '特效', icon: 'sec_fx' },
   { id: 'edit', label: '编辑', icon: 'sec_edit' },
   { id: 'captions', label: '字幕', icon: 'sec_sub' },
-]
-
-const DEFAULT_DRAFTS = [
-  { id: 'seed-product', name: '产品介绍', clipCount: 0, placeholder: true },
-  { id: 'seed-team', name: '团队介绍', clipCount: 0, placeholder: true },
-  { id: 'seed-final', name: '最终版宣传片', clipCount: 0, placeholder: true },
 ]
 
 const INITIAL_CANVASES = [
@@ -147,7 +147,7 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
       <div class="yj-bar-context">
         <div class="yj-bar-ctx-group" data-ctx="promptcut">
           <span class="yj-tool-ic-badge">${svg('promptcut')}</span>
-          <span class="yj-tool-name" data-pc-project-name>产品介绍</span>
+          <span class="yj-tool-name" data-pc-project-name>${esc(isLiveMode ? '剪辑' : '产品介绍')}</span>
           <span class="yj-dirty-dot" data-pc-dirty title="有未保存更改"></span>
           <span class="yj-bar-sep"></span>
           <button type="button" class="yj-tool-btn" data-pc-cmd="undo" title="撤销" disabled>${svg('undo', 'oc-i')}</button>
@@ -455,19 +455,24 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
   let activeCanvasId = canvases[0].id
   let untitledCanvasSeq = 1
 
+  const initDrafts = createInitialDraftsState(isLiveMode)
   const pcState = {
     sections: DEFAULT_PC_SECTIONS,
     activeSection: null,
     drawerOpen: false,
-    projectName: '产品介绍',
+    projectName: initDrafts.projectName,
     dirty: false,
     canUndo: false,
     canRedo: false,
-    drafts: DEFAULT_DRAFTS,
-    activeDraftId: DEFAULT_DRAFTS[0].id,
+    drafts: initDrafts.drafts,
+    activeDraftId: initDrafts.activeDraftId,
+    draftsLoading: initDrafts.draftsLoading,
+    draftsError: initDrafts.draftsError,
     upperHeight: null,
   }
   let untitledDraftSeq = 1
+  let draftsFetchSeq = 0
+  let draftsFetchController = null
 
   let liveSessionsEnabled = isLiveMode
   let liveSessions = []
@@ -613,7 +618,7 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
     if (mobOnlineCount) mobOnlineCount.textContent = String(presenceSummary.total || 1)
 
     let title = ''
-    if (activeTool === 'promptcut') title = pcState.projectName || '产品介绍'
+    if (activeTool === 'promptcut') title = pcState.projectName || (isLiveMode ? '剪辑' : '产品介绍')
     else if (activeTool === 'canvas') title = (canvases.find((x) => x.id === activeCanvasId) || canvases[0]).name
     else {
       const list = activeSessions()
@@ -633,13 +638,8 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
     if (!mobileListView || !isMobile()) return
     if (filesOpen || mobileViewState[activeTool] !== 'list') return
     if (activeTool === 'promptcut') {
-      mobileListView.innerHTML = `
-        <div class="yj-mob-list-head">
-          <span class="yj-mob-list-heading">剪辑项目</span>
-          <button type="button" class="yj-mob-list-create" data-create-draft>${svg('plus')}<span>新建剪辑</span></button>
-        </div>
-        <div class="yj-mob-card-list">
-          ${pcState.drafts
+      const rowsHtml = pcState.drafts.length
+        ? pcState.drafts
             .map((d) => {
               const active = pcState.activeDraftId === d.id
               return `<button type="button" class="yj-mob-row${active ? ' is-active' : ''}" data-open-draft="${esc(d.id)}" data-draft-name="${esc(d.name)}">
@@ -654,7 +654,21 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
                 </span>
               </button>`
             })
-            .join('')}
+            .join('')
+        : isLiveMode
+          ? pcState.draftsError
+            ? `<div class="yj-mob-empty" data-pc-drafts-empty="error"><span>PromptCut 未连接</span><button type="button" class="yj-mob-retry-btn" data-pc-drafts-reload>重试</button></div>`
+            : pcState.draftsLoading
+              ? `<div class="yj-mob-empty" data-pc-drafts-empty="loading"><span>正在加载剪辑…</span></div>`
+              : `<div class="yj-mob-empty" data-pc-drafts-empty="empty"><span>暂无剪辑</span><button type="button" class="yj-mob-retry-btn" data-create-draft>+ 新建</button></div>`
+          : ''
+      mobileListView.innerHTML = `
+        <div class="yj-mob-list-head">
+          <span class="yj-mob-list-heading">剪辑项目</span>
+          <button type="button" class="yj-mob-list-create" data-create-draft>${svg('plus')}<span>新建剪辑</span></button>
+        </div>
+        <div class="yj-mob-card-list">
+          ${rowsHtml}
         </div>`
     } else if (activeTool === 'canvas') {
       mobileListView.innerHTML = `
@@ -792,6 +806,15 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
   }
 
   function renderDraftItemsHtml() {
+    if (isLiveMode && !pcState.drafts.length) {
+      if (pcState.draftsError) {
+        return `<div class="yj-sb-empty" data-pc-drafts-empty="error"><span>PromptCut 未连接</span><button type="button" class="yj-sb-retry-btn" data-pc-drafts-reload>重试</button></div>`
+      }
+      if (pcState.draftsLoading) {
+        return `<div class="yj-sb-empty" data-pc-drafts-empty="loading"><span>正在加载剪辑…</span></div>`
+      }
+      return `<div class="yj-sb-empty" data-pc-drafts-empty="empty"><span>暂无剪辑</span><button type="button" class="yj-sb-retry-btn" data-create-draft>+ 新建</button></div>`
+    }
     return pcState.drafts
       .map((d) => {
         const active = activeTool === 'promptcut' && pcState.activeDraftId === d.id
@@ -943,7 +966,7 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
   }
 
   function renderPromptCutChrome() {
-    pcProjectName.textContent = pcState.projectName || 'Untitled'
+    pcProjectName.textContent = pcState.projectName || (isLiveMode ? '剪辑' : 'Untitled')
     pcDirty.classList.toggle('is-dirty', !!pcState.dirty)
     pcUndoBtn.disabled = !pcState.canUndo
     pcRedoBtn.disabled = !pcState.canRedo
@@ -1006,7 +1029,37 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
     }, PC_READY_TIMEOUT_MS)
   }
 
+  async function loadLiveDrafts() {
+    if (!isLiveMode) return
+    const seq = ++draftsFetchSeq
+    draftsFetchController?.abort()
+    draftsFetchController = typeof AbortController === 'function' ? new AbortController() : null
+    pcState.draftsLoading = true
+    pcState.draftsError = null
+    renderSidebarLists()
+    try {
+      const projects = await fetchPromptCutDrafts(promptcutBase, {
+        isLiveMode: true,
+        signal: draftsFetchController?.signal,
+      })
+      if (seq !== draftsFetchSeq) return
+      const { nextState } = applyDraftsSnapshot(pcState, {
+        drafts: projects,
+        isLiveMode: true,
+      })
+      Object.assign(pcState, nextState)
+    } catch (err) {
+      if (seq !== draftsFetchSeq || err?.name === 'AbortError') return
+      pcState.draftsLoading = false
+      pcState.draftsError = err?.message || 'PromptCut 未连接'
+    }
+    renderSidebarLists()
+    renderPromptCutChrome()
+    renderCanvasView()
+  }
+
   function ensurePromptCutLoaded(forceReload = false) {
+    if (forceReload && isLiveMode) loadLiveDrafts()
     if (pcMounted && !forceReload) return
     pcMounted = true
     pcReady = false
@@ -1056,27 +1109,18 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
     } else if (d.type === 'promptcut:layout') {
       if (typeof d.upperHeight === 'number') applyUpperHeight(d.upperHeight)
     } else if (d.type === 'promptcut:drafts') {
-      if (Array.isArray(d.drafts) && d.drafts.length) {
-        pcState.drafts = d.drafts.map((x) => ({
-          id: x.id,
-          name: x.name || 'Untitled',
-          updatedAt: x.updatedAt,
-          clipCount: x.clipCount ?? 0,
-        }))
-      }
-      if (pendingDraftName) {
-        const match = pcState.drafts.find((x) => x.name === pendingDraftName)
-        pendingDraftName = null
-        if (match && match.id !== d.activeDraftId) {
-          pcState.activeDraftId = match.id
-          pcState.projectName = match.name
-          postToPromptCut({ type: 'promptcut:openDraft', id: match.id })
-        }
-      }
-      if (d.activeDraftId && !pendingDraftName) {
-        pcState.activeDraftId = d.activeDraftId
-        const cur = pcState.drafts.find((x) => x.id === d.activeDraftId)
-        if (cur) pcState.projectName = cur.name
+      draftsFetchSeq++
+      draftsFetchController?.abort()
+      const { nextState, openDraftId, nextPendingDraftName } = applyDraftsSnapshot(pcState, {
+        drafts: d.drafts,
+        activeDraftId: d.activeDraftId,
+        isLiveMode,
+        pendingDraftName,
+      })
+      Object.assign(pcState, nextState)
+      pendingDraftName = nextPendingDraftName
+      if (openDraftId) {
+        postToPromptCut({ type: 'promptcut:openDraft', id: openDraftId })
       }
       renderSidebarLists()
       renderPromptCutChrome()
@@ -1145,16 +1189,15 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
   }
 
   function openDraftItem(id, name) {
-    pcState.activeDraftId = id
-    if (name) pcState.projectName = name
+    const plan = planOpenDraft(id, name, { isLiveMode })
+    if (plan.action === 'ignore') return
+    pcState.activeDraftId = plan.activeDraftId
+    if (plan.projectName) pcState.projectName = plan.projectName
+    pendingDraftName = plan.pendingDraftName
     mobileViewState.promptcut = 'detail'
     setTool('promptcut')
-    const isSeed = String(id).startsWith('seed-')
-    if (isSeed) {
-      pendingDraftName = name || null
-    } else {
-      pendingDraftName = null
-      postToPromptCut({ type: 'promptcut:openDraft', id }, { queueIfNotReady: true })
+    if (plan.message) {
+      postToPromptCut(plan.message, { queueIfNotReady: true })
     }
     renderSidebarLists()
     renderPromptCutChrome()
@@ -1295,6 +1338,10 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
       createNewDraft()
       return
     }
+    if (e.target.closest('[data-pc-drafts-reload]')) {
+      loadLiveDrafts()
+      return
+    }
     const canvasBtn = e.target.closest('[data-open-canvas]')
     if (canvasBtn) {
       activeCanvasId = canvasBtn.dataset.openCanvas
@@ -1385,6 +1432,7 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
   syncLayoutVars()
   syncThemeUI()
   setTool(startTool, { updateUrl: false })
+  if (isLiveMode) loadLiveDrafts()
 
   let unbindOverlay = () => {}
 
@@ -1485,6 +1533,8 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
     syncTheme: syncThemeUI,
     reloadPromptCut: () => ensurePromptCutLoaded(true),
     destroy() {
+      draftsFetchSeq++
+      draftsFetchController?.abort()
       clearPcReadyTimer()
       unbindOverlay()
       mo.disconnect()

@@ -4,6 +4,8 @@ import http from 'node:http'
 
 import {
   parseOpenCodeSessionId,
+  encodeOpenCodeServerKey,
+  extractRoutePrefix,
   buildSessionUrl,
   normalizeSessionList,
   extractProjectPath,
@@ -26,22 +28,96 @@ test('parseOpenCodeSessionId extracts session IDs from paths and URLs', () => {
   assert.equal(parseOpenCodeSessionId(null), null)
 })
 
-test('buildSessionUrl preserves encoded directory prefix when inside project route', () => {
+test('encodeOpenCodeServerKey and extractRoutePrefix handle OpenCode 2.4.4 and legacy routes', () => {
+  const serverKey = encodeOpenCodeServerKey('https://visuhive.com/yj-studio/vihe/opencode')
+  assert.equal(serverKey, 'aHR0cHM6Ly92aXN1aGl2ZS5jb20veWotc3R1ZGlvL3ZpaGUvb3BlbmNvZGU')
+  assert.equal(encodeOpenCodeServerKey(''), '')
+
+  // OpenCode 2.4.4 two-segment `/server/<key>`
+  assert.equal(
+    extractRoutePrefix(
+      '/yj-studio/vihe/opencode',
+      `/yj-studio/vihe/opencode/server/${serverKey}/session/ses_old`,
+    ),
+    `server/${serverKey}`,
+  )
+  assert.equal(
+    extractRoutePrefix('/yj-studio/vihe/opencode', `/yj-studio/vihe/opencode/server/${serverKey}`),
+    `server/${serverKey}`,
+  )
+  assert.equal(
+    extractRoutePrefix('/yj-studio/vihe/opencode', `/server/${serverKey}/session/ses_old`),
+    `server/${serverKey}`,
+  )
+  assert.equal(
+    extractRoutePrefix(
+      '/yj-studio/vihe/opencode',
+      `https://visuhive.com/yj-studio/vihe/opencode/server/${serverKey}/session/ses_old?x=1`,
+    ),
+    `server/${serverKey}`,
+  )
+
+  // Legacy one-segment `/<encoded-dir>/session/`
+  assert.equal(
+    extractRoutePrefix('/yj-studio/opencode', '/yj-studio/opencode/L3dvcmtzcGFjZQ/session/ses_old'),
+    'L3dvcmtzcGFjZQ',
+  )
+  assert.equal(
+    extractRoutePrefix('/yj-studio/opencode', '/yj-studio/opencode/session/ses_old'),
+    '',
+  )
+  assert.equal(extractRoutePrefix('/opencode', '/opencode/'), '')
+})
+
+test('buildSessionUrl preserves /server/<key>, legacy prefixes, and refuses bare /session/<id> from root', () => {
+  const key = 'aHR0cHM6Ly92aXN1aGl2ZS5jb20'
+  // OpenCode 2.4.4 two-segment `/server/<key>/session/<id>`
+  assert.equal(
+    buildSessionUrl(
+      '/yj-studio/vihe/opencode',
+      'ses_next',
+      `/yj-studio/vihe/opencode/server/${key}/session/ses_old`,
+    ),
+    `/yj-studio/vihe/opencode/server/${key}/session/ses_next`,
+  )
+  // Cached fallbackPrefix when iframe is on root or settings
+  assert.equal(
+    buildSessionUrl('/yj-studio/vihe/opencode', 'ses_next', '/yj-studio/vihe/opencode/settings', {
+      fallbackPrefix: `server/${key}`,
+    }),
+    `/yj-studio/vihe/opencode/server/${key}/session/ses_next`,
+  )
+  // Explicit serverUrl derivation
+  assert.equal(
+    buildSessionUrl('/yj-studio/vihe/opencode', 'ses_next', '/yj-studio/vihe/opencode/', {
+      serverUrl: 'https://visuhive.com',
+    }),
+    `/yj-studio/vihe/opencode/server/${key}/session/ses_next`,
+  )
+  // Legacy 1-segment `<encoded-dir>/session/`
   assert.equal(
     buildSessionUrl('/yj-studio/opencode', 'ses_next', '/yj-studio/opencode/L3dvcmtzcGFjZQ/session/ses_old'),
     '/yj-studio/opencode/L3dvcmtzcGFjZQ/session/ses_next',
   )
+  // Legacy 0-segment `/session/` is preserved only when already on `/session/`
   assert.equal(
     buildSessionUrl('/yj-studio/opencode/', 'ses_next', '/yj-studio/opencode/session/ses_old'),
     '/yj-studio/opencode/session/ses_next',
   )
-  assert.equal(
-    buildSessionUrl('/opencode', 'ses_1', '/opencode/'),
-    '/opencode/session/ses_1',
-  )
+  // On `${base}/` with no known prefix, returns null instead of crashing OpenCode 2.4.4 with `${base}/session/<id>`
+  assert.equal(buildSessionUrl('/opencode', 'ses_1', '/opencode/'), null)
+  assert.equal(buildSessionUrl('/opencode', '', '/opencode/'), '/opencode/')
   assert.equal(
     buildSessionUrl('http://127.0.0.1:20100/opencode', 'ses_2', '/opencode/L2FwcA/session/ses_1'),
     'http://127.0.0.1:20100/opencode/L2FwcA/session/ses_2',
+  )
+  assert.equal(
+    buildSessionUrl(
+      'http://127.0.0.1:20100/opencode',
+      'ses_2',
+      `/opencode/server/${key}/session/ses_1`,
+    ),
+    `http://127.0.0.1:20100/opencode/server/${key}/session/ses_2`,
   )
 })
 
@@ -245,6 +321,290 @@ test('mountOpenCodeBridge lists sessions, creates sessions via POST, and degrade
   } finally {
     bridge.destroy()
     await new Promise((resolve) => server.close(resolve))
+  }
+})
+
+function createFakeBridgeDom({ initialPathname = '/yj-studio/vihe/opencode/', origin = '', links = [] } = {}) {
+  const assignedUrls = []
+  const clickedHrefs = []
+  let currentPathname = initialPathname
+  let currentLinks = links.slice()
+  const iframeListeners = new Map()
+
+  const makeLink = (href) => ({
+    getAttribute: (attr) => (attr === 'href' ? href : null),
+    click: () => {
+      clickedHrefs.push(href)
+      currentPathname = href
+    },
+  })
+
+  const fakeIframeDoc = {
+    documentElement: { dataset: {} },
+    querySelectorAll(sel) {
+      if (sel.includes('/server/')) {
+        return currentLinks.filter((h) => h.includes('/server/')).map(makeLink)
+      }
+      if (sel.includes('/session/')) {
+        return currentLinks.filter((h) => h.includes('/session/')).map(makeLink)
+      }
+      return []
+    },
+  }
+
+  const fakeIframeWin = {
+    location: {
+      get origin() {
+        return origin
+      },
+      get pathname() {
+        return currentPathname
+      },
+      assign(url) {
+        assignedUrls.push(url)
+        currentPathname = url
+      },
+    },
+    addEventListener() {},
+    removeEventListener() {},
+  }
+
+  let createdIframe = null
+  const makeEl = (tag) => {
+    const el = {
+      tagName: tag.toUpperCase(),
+      className: '',
+      hidden: false,
+      textContent: '',
+      title: '',
+      type: '',
+      _src: '',
+      get src() {
+        return this._src
+      },
+      set src(v) {
+        this._src = v
+      },
+      setAttribute() {},
+      appendChild() {},
+      addEventListener(ev, fn) {
+        if (tag === 'iframe') {
+          if (!iframeListeners.has(ev)) iframeListeners.set(ev, [])
+          iframeListeners.get(ev).push(fn)
+        }
+      },
+    }
+    if (tag === 'iframe') {
+      el.contentWindow = fakeIframeWin
+      el.contentDocument = fakeIframeDoc
+      createdIframe = el
+    }
+    return el
+  }
+
+  const hostDoc = {
+    visibilityState: 'visible',
+    createElement: makeEl,
+    addEventListener() {},
+    removeEventListener() {},
+  }
+  const root = {
+    ownerDocument: hostDoc,
+    replaceChildren() {},
+  }
+
+  return {
+    root,
+    hostDoc,
+    assignedUrls,
+    clickedHrefs,
+    getFrame: () => createdIframe,
+    setPathname: (p) => {
+      currentPathname = p
+    },
+    setLinks: (next) => {
+      currentLinks = next.slice()
+    },
+    fireIframeLoad: () => {
+      for (const fn of iframeListeners.get('load') || []) fn()
+    },
+  }
+}
+
+test('mountOpenCodeBridge preserves /server/<key> on 2nd switch, extracts from DOM links, caches prefix, and reloads safely', async () => {
+  const base = '/yj-studio/vihe/opencode'
+  const key = 'aHR0cHM6Ly92aXN1aGl2ZS5jb20'
+  const dom = createFakeBridgeDom({
+    initialPathname: `${base}/`,
+    links: [`${base}/server/${key}/session/ses_1`],
+  })
+
+  const prevDoc = globalThis.document
+  globalThis.document = dom.hostDoc
+
+  const fakeFetch = async () => ({
+    ok: true,
+    status: 200,
+    json: async () => [
+      { id: 'ses_1', title: 'S1', time: { updated: 1_700_000_001_000 } },
+      { id: 'ses_2', title: 'S2', time: { updated: 1_700_000_002_000 } },
+      { id: 'ses_3', title: 'S3', time: { updated: 1_700_000_003_000 } },
+    ],
+  })
+
+  const bridge = mountOpenCodeBridge(dom.root, {
+    config: { opencodeBase: base },
+    fetchImpl: fakeFetch,
+    EventSourceImpl: null,
+    pollIntervalMs: 0,
+    sessionCheckIntervalMs: 0,
+  })
+
+  try {
+    await bridge.ready
+
+    // 1st switch: clicks matching DOM link and caches `/server/<key>`
+    bridge.openSession('ses_1')
+    assert.deepEqual(dom.clickedHrefs, [`${base}/server/${key}/session/ses_1`])
+    assert.deepEqual(dom.assignedUrls, [])
+
+    // 2nd switch: target session is NOT in iframe DOM (e.g. sidebar collapsed);
+    // must preserve `/server/<key>` instead of falling back to `${base}/session/ses_2`
+    dom.setLinks([])
+    bridge.openSession('ses_2')
+    assert.deepEqual(dom.assignedUrls, [`${base}/server/${key}/session/ses_2`])
+
+    // Iframe leaves session route (e.g. goes to `/settings`) with no DOM links;
+    // cached `/server/<key>` prefix is still used for subsequent switches
+    dom.setPathname(`${base}/settings`)
+    dom.setLinks([])
+    bridge.openSession('ses_3')
+    assert.equal(dom.assignedUrls[1], `${base}/server/${key}/session/ses_3`)
+
+    // reload() while on a non-session route with cached prefix reloads the valid `/server/<key>/session/ses_3` URL
+    dom.setPathname(`${base}/`)
+    bridge.reload()
+    assert.equal(dom.getFrame().src, `${base}/server/${key}/session/ses_3`)
+  } finally {
+    bridge.destroy()
+    globalThis.document = prevDoc
+  }
+})
+
+test('mountOpenCodeBridge extracts /server/<key> from unrelated DOM link when target session link is absent', async () => {
+  const base = '/yj-studio/vihe/opencode'
+  const key = 'aHR0cHM6Ly92aXN1aGl2ZS5jb20'
+  const dom = createFakeBridgeDom({
+    initialPathname: `${base}/`,
+    links: [`${base}/server/${key}/session/ses_other`],
+  })
+
+  const prevDoc = globalThis.document
+  globalThis.document = dom.hostDoc
+
+  const bridge = mountOpenCodeBridge(dom.root, {
+    config: { opencodeBase: base },
+    fetchImpl: async () => ({ ok: true, status: 200, json: async () => [] }),
+    EventSourceImpl: null,
+    pollIntervalMs: 0,
+    sessionCheckIntervalMs: 0,
+  })
+
+  try {
+    await bridge.ready
+    bridge.openSession('ses_target')
+    assert.deepEqual(dom.clickedHrefs, [])
+    assert.deepEqual(dom.assignedUrls, [`${base}/server/${key}/session/ses_target`])
+  } finally {
+    bridge.destroy()
+    globalThis.document = prevDoc
+  }
+})
+
+test('mountOpenCodeBridge derives /server/<key> from origin + opencodeBase on first click when DOM has no links', async () => {
+  const base = '/yj-studio/vihe/opencode'
+  const origin = 'https://visuhive.com'
+  const derivedKey = encodeOpenCodeServerKey(`${origin}${base}`)
+  const dom = createFakeBridgeDom({
+    initialPathname: `${base}/`,
+    origin,
+    links: [],
+  })
+
+  const prevDoc = globalThis.document
+  globalThis.document = dom.hostDoc
+
+  const bridge = mountOpenCodeBridge(dom.root, {
+    config: { opencodeBase: base },
+    fetchImpl: async () => ({ ok: true, status: 200, json: async () => [] }),
+    EventSourceImpl: null,
+    pollIntervalMs: 0,
+    sessionCheckIntervalMs: 0,
+  })
+
+  try {
+    await bridge.ready
+
+    // Even with zero `<a>` links in DOM (e.g. button-based sidebar or collapsed sidebar),
+    // first click derives valid `/server/<base64url(origin + base)>/session/<id>` immediately
+    bridge.openSession('ses_btn_only')
+    assert.deepEqual(dom.assignedUrls, [`${base}/server/${derivedKey}/session/ses_btn_only`])
+
+    // reload() while back on `${base}/` also builds a valid `/server/<key>/session/<id>` URL
+    dom.setPathname(`${base}/`)
+    bridge.reload()
+    assert.equal(dom.getFrame().src, `${base}/server/${derivedKey}/session/ses_btn_only`)
+
+    // Observed pathname/DOM prefix still takes precedence over derived serverUrl
+    const observedKey = encodeOpenCodeServerKey(origin)
+    dom.setPathname(`${base}/server/${observedKey}/session/ses_btn_only`)
+    bridge.openSession('ses_observed_wins')
+    assert.equal(dom.assignedUrls[1], `${base}/server/${observedKey}/session/ses_observed_wins`)
+  } finally {
+    bridge.destroy()
+    globalThis.document = prevDoc
+  }
+})
+
+test('mountOpenCodeBridge never navigates to invalid /session/<id> when neither prefix nor origin is available', async () => {
+  const base = '/yj-studio/vihe/opencode'
+  const key = 'aHR0cHM6Ly92aXN1aGl2ZS5jb20'
+  const dom = createFakeBridgeDom({
+    initialPathname: `${base}/`,
+    links: [],
+  })
+
+  const prevDoc = globalThis.document
+  globalThis.document = dom.hostDoc
+
+  const bridge = mountOpenCodeBridge(dom.root, {
+    config: { opencodeBase: base },
+    fetchImpl: async () => ({ ok: true, status: 200, json: async () => [] }),
+    EventSourceImpl: null,
+    pollIntervalMs: 0,
+    sessionCheckIntervalMs: 0,
+  })
+
+  try {
+    await bridge.ready
+
+    // First click while iframe is on `${base}/` with no DOM links yet: must NOT navigate to `${base}/session/ses_early`
+    bridge.openSession('ses_early')
+    assert.deepEqual(dom.assignedUrls, [])
+    assert.equal(dom.getFrame().src, `${base}/`)
+    assert.equal(bridge.getSessionId(), 'ses_early')
+
+    // reload() before prefix is known must stay on `${base}/`, never `${base}/session/ses_early`
+    bridge.reload()
+    assert.equal(dom.getFrame().src, `${base}/`)
+
+    // Once iframe finishes loading and renders a `/server/<key>` link, pending navigation completes automatically
+    dom.setLinks([`${base}/server/${key}/session/ses_unrelated`])
+    dom.fireIframeLoad()
+    assert.deepEqual(dom.assignedUrls, [`${base}/server/${key}/session/ses_early`])
+  } finally {
+    bridge.destroy()
+    globalThis.document = prevDoc
   }
 })
 
