@@ -1,0 +1,45 @@
+.yj-win { position: absolute; display: flex; flex-direction: column; overflow: hidden; min-width: 0; }
+.yj-win[hidden] { display: none; }
+.yj-win.is-animating { transition: left 0.18s, top 0.18s, width 0.18s, height 0.18s, border-radius 0.18s; }
+.yj-win.is-dragging { box-shadow: var(--yj-shadow), 0 30px 60px -20px #0000003a; opacity: 0.96; }
+.yj-win.is-dragging, .yj-win.is-resizing { user-select: none; }
+
+.yj-win-bar { height: 40px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 6px 0 12px; cursor: grab; border-bottom: 1px solid var(--yj-border-weaker); user-select: none; }
+.yj-win.is-dragging .yj-win-bar { cursor: grabbing; }
+.yj-win-icon { color: var(--yj-text-base); display: grid; }
+.yj-win-title { font-weight: 600; font-size: 13px; white-space: nowrap; }
+.yj-win-extra { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; overflow: hidden; }
+.yj-win-actions { display: flex; gap: 1px; }
+.yj-win-grip { display: none; }
+.yj-win-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.yj-win.is-min .yj-win-body, .yj-win.is-min .yj-rs { display: none; }
+.yj-win.is-min .yj-win-bar { border-bottom: 0; }
+
+.yj-rs { position: absolute; z-index: 2; }
+.yj-rs-e { top: 10px; right: -3px; bottom: 10px; width: 8px; cursor: ew-resize; }
+.yj-rs-s { left: 10px; right: 10px; bottom: -3px; height: 8px; cursor: ns-resize; }
+.yj-rs-se { right: -3px; bottom: -3px; width: 16px; height: 16px; cursor: nwse-resize; }
+.yj-rs-se::after { content: ''; position: absolute; right: 6px; bottom: 6px; width: 7px; height: 7px; border-right: 1.5px solid var(--yj-text-weaker); border-bottom: 1.5px solid var(--yj-text-weaker); border-bottom-right-radius: 2px; }
+.yj-rs-w { display: none; top: 0; bottom: 0; left: -3px; width: 8px; cursor: ew-resize; }
+
+/* 吸附到右侧：贴边、去掉圆角，左边缘可调宽度 */
+.yj-win.is-docked { border-radius: 0; box-shadow: -1px 0 0 var(--yj-border), -12px 0 32px -16px #0000002a; background: var(--yj-surface-solid); backdrop-filter: none; }
+.yj-win.is-docked + .yj-win.is-docked { box-shadow: -1px 0 0 var(--yj-border), 0 -1px 0 var(--yj-border); }
+.yj-win.is-docked .yj-rs-e, .yj-win.is-docked .yj-rs-s, .yj-win.is-docked .yj-rs-se { display: none; }
+.yj-win.is-docked .yj-rs-w { display: block; }
+.yj-win.is-docked .yj-win-bar { cursor: default; }
+
+.yj-snap-preview { position: absolute; top: 8px; right: 8px; bottom: 8px; border-radius: 12px; background: color-mix(in srgb, var(--yj-text) 6%, transparent); border: 1.5px dashed var(--yj-text-weaker); opacity: 0; transform: translateX(12px); transition: opacity 0.12s, transform 0.12s; pointer-events: none !important; }
+.yj-snap-preview.is-on { opacity: 1; transform: none; }
+
+/* 手机：底部抽屉 */
+.yj-drawer-scrim { position: absolute; inset: 0; background: var(--yj-scrim); opacity: 0; transition: opacity 0.18s; pointer-events: none !important; }
+.yj-drawer-scrim.is-on { opacity: 1; pointer-events: auto !important; }
+.yj-win.is-drawer { border-radius: 16px 16px 0 0; background: var(--yj-surface-solid); backdrop-filter: none; transition: top 0.2s, height 0.2s; }
+.yj-win.is-drawer .yj-rs, .yj-win.is-drawer [data-act='dock'] { display: none; }
+.yj-win.is-drawer .yj-win-bar { position: relative; height: 48px; padding-top: 6px; cursor: default; }
+.yj-win.is-drawer .yj-win-grip { display: block; position: absolute; top: 6px; left: 50%; width: 36px; height: 4px; margin-left: -18px; border-radius: 2px; background: var(--yj-text-weaker); }
+
+/* 吸附侧栏底部的一条：放横过来的启动器 */
+.yj-dock-foot { position: absolute; display: none; background: var(--yj-surface-solid); box-shadow: -1px 0 0 var(--yj-border), 0 -1px 0 var(--yj-border); pointer-events: none !important; }
+.yj-dock-foot.is-on { display: block; }

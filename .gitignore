@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.ports
+.devport
+shots/
+tmp.*/
+.ref-oc/
+.DS_Store
+*.log
+__pycache__/
+*.pyc

@@ -1,0 +1,22 @@
+/* 遮罩压暗一些再加一点模糊，对话框从页面上跳出来；后面的小眼睛、头像、提示都退到背景里 */
+.yj-id-scrim { position: absolute; inset: 0; display: grid; place-items: center; background: color-mix(in srgb, #000 36%, transparent); -webkit-backdrop-filter: blur(3px) saturate(0.8); backdrop-filter: blur(3px) saturate(0.8); pointer-events: auto !important; animation: yj-fade 0.18s; padding: 16px; }
+.yj-id-scrim.is-out { opacity: 0; transition: opacity 0.16s; }
+@keyframes yj-fade { from { opacity: 0; } }
+.yj-id { width: 360px; max-width: 100%; padding: 26px 24px 20px; display: flex; flex-direction: column; align-items: center; text-align: center; background: var(--yj-surface-solid); animation: yj-pop 0.2s cubic-bezier(0.2, 0.9, 0.3, 1.2); }
+@keyframes yj-pop { from { transform: scale(0.96) translateY(6px); opacity: 0; } }
+.yj-id-av { margin-bottom: 12px; }
+.yj-id-av .yj-av { box-shadow: 0 0 0 4px color-mix(in srgb, var(--c) 18%, transparent); transition: background 0.2s; }
+.yj-id h2 { margin: 0 0 4px; font-size: 17px; font-weight: 650; }
+.yj-id-sub { margin: 0 0 16px; color: var(--yj-text-base); }
+.yj-id .yj-input { height: 38px; font-size: 14px; text-align: center; }
+.yj-id-hint { margin-top: 6px; font-size: 12px; color: var(--yj-danger); }
+.yj-id-color { margin-top: 14px; display: flex; align-items: center; gap: 6px; color: var(--yj-text-base); flex-wrap: wrap; justify-content: center; }
+.yj-id-color b { color: var(--c); font-weight: 650; }
+.yj-id-swatches { display: flex; gap: 3px; margin-left: 6px; }
+.yj-id-swatches i { width: 12px; height: 12px; border-radius: 3px; background: var(--c); opacity: 0.85; cursor: default; }
+.yj-id-swatches i.is-taken { opacity: 0.25; }
+.yj-id-swatches i.is-me { outline: 2px solid var(--c); outline-offset: 1.5px; opacity: 1; }
+.yj-id-note, .yj-id-online { margin: 8px 0 0; font-size: 12px; color: var(--yj-text-weak); }
+.yj-id-go { margin-top: 18px; width: 100%; height: 36px; justify-content: center; font-size: 14px; }
+.yj-id-go:disabled { opacity: 0.35; cursor: default; }
+:host([data-scheme='dark']) .yj-id-scrim { background: color-mix(in srgb, #000 55%, transparent); }

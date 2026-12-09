@@ -1,0 +1,1653 @@
+/* yj-studio Workspace App Shell Phase 6：
+ * - 一体底板（#111016 dark / #E6E5EB light）+ 统一细圆角滚动条（与 PromptCut 右侧面板 1:1 一致）
+ * - 左右面板均支持 8px 拖拽调宽（带 iframe 透明遮罩层防丢事件），自动推挤重排零遮挡
+ * - 全三工具统一右侧 56px 工具栏 + 停靠式 12px 圆角文件面板（PromptCut 上与 5 个工具按钮互斥并对齐时间线上沿）
+ */
+:root {
+  --shell-sidebar-w: 240px;
+  --shell-right-panel-w: 320px;
+  --shell-rail-w: 56px;
+  --shell-right-rail-w: 56px;
+  --shell-gap: 8px;
+  --shell-left-w: 256px;
+  --shell-right-w: 64px;
+  --shell-bar-h: 48px;
+  --shell-pc-upper-h: 58vh;
+
+  /* PromptCut studio-light 精确色阶 */
+  --shell-bg-0: #e6e5eb;
+  --shell-bg-1: #f3f2f7;
+  --shell-bg-2: #ffffff;
+  --shell-bg-3: #eae9f0;
+  --shell-bg-4: #ffffff;
+  --shell-fg: #1b1a21;
+  --shell-fg-muted: #5d5b68;
+  --shell-fg-faint: #848292;
+  --shell-border: #d3d1db;
+  --shell-border-strong: #c2c0cd;
+  --shell-accent: #0e7a85;
+  --shell-accent-2: #705ff3;
+  --shell-accent-soft: rgba(14, 122, 133, 0.12);
+  --shell-accent-border: rgba(14, 122, 133, 0.35);
+  --shell-accent-grad: linear-gradient(100deg, #0e7a85 30%, #705ff3);
+  --shell-accent-grad-hover: linear-gradient(100deg, #128e9b 30%, #7d6df5);
+  --shell-accent-fg: #ffffff;
+  --shell-canvas-dot: rgba(27, 26, 33, 0.11);
+  --shell-status-ok: #16a34a;
+  --shell-status-wait: #d97706;
+  --shell-dirty: #d97706;
+  --scroll-thumb: #d3d1db;
+  --scroll-thumb-hover: #5d5b68;
+}
+
+html[data-color-scheme='dark'] {
+  /* PromptCut studio-dark 精确色阶 */
+  --shell-bg-0: #111016;
+  --shell-bg-1: #1b1a21;
+  --shell-bg-2: #23222a;
+  --shell-bg-3: #2c2b34;
+  --shell-bg-4: #383742;
+  --shell-fg: #f2f1f6;
+  --shell-fg-muted: #a6a4b2;
+  --shell-fg-faint: #72707d;
+  --shell-border: #2a2932;
+  --shell-border-strong: #3a3944;
+  --shell-accent: #00dbdb;
+  --shell-accent-2: #7b5cff;
+  --shell-accent-soft: rgba(0, 219, 219, 0.12);
+  --shell-accent-border: rgba(0, 219, 219, 0.35);
+  --shell-accent-grad: linear-gradient(100deg, #00dbdb 30%, #7b5cff);
+  --shell-accent-grad-hover: linear-gradient(100deg, #1ce8e8 30%, #8d72ff);
+  --shell-accent-fg: #111016;
+  --shell-canvas-dot: rgba(242, 241, 246, 0.08);
+  --shell-status-ok: #22c55e;
+  --shell-status-wait: #f59e0b;
+  --shell-dirty: #f59e0b;
+  --scroll-thumb: #3a3944;
+  --scroll-thumb-hover: #a6a4b2;
+}
+
+/* 统一细圆角滚动条（与 PromptCut 右侧面板 1:1 一致） */
+.yj-shell * {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scroll-thumb) transparent;
+}
+.yj-shell *::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+.yj-shell *::-webkit-scrollbar-track {
+  background: transparent;
+}
+.yj-shell *::-webkit-scrollbar-thumb {
+  background: var(--scroll-thumb);
+  border: 1px solid transparent;
+  background-clip: padding-box;
+  border-radius: 999px;
+}
+.yj-shell *::-webkit-scrollbar-thumb:hover {
+  background: var(--scroll-thumb-hover);
+  border: 1px solid transparent;
+  background-clip: padding-box;
+}
+
+#yj-shell-root {
+  height: 100%;
+  width: 100%;
+}
+
+.yj-shell {
+  position: relative;
+  height: 100%;
+  width: 100%;
+  background: var(--shell-bg-0);
+  color: var(--shell-fg);
+  overflow: hidden;
+}
+
+/* 拖拽调宽期间关闭过渡并覆盖透明遮罩，防止 iframe 吞掉指针事件 */
+.yj-shell.is-resizing .yj-view[data-view='opencode'],
+.yj-shell.is-resizing .yj-view[data-view='canvas'] {
+  transition: none !important;
+}
+
+.yj-drag-shield {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  cursor: col-resize;
+  display: none;
+}
+
+.yj-shell.is-resizing .yj-drag-shield {
+  display: block;
+}
+
+/* 嵌入统一工作区后，隐藏 OpenCode 底图自带的双层左栏与顶栏 */
+#oc-app .oc-root {
+  grid-template-columns: 1fr;
+}
+#oc-app .oc-main {
+  grid-template-rows: 1fr auto;
+  background: var(--shell-bg-1);
+}
+#oc-app .oc-rail,
+#oc-app .oc-sidebar,
+#oc-app .oc-scrim,
+#oc-app .oc-hamburger,
+#oc-app .oc-header {
+  display: none !important;
+}
+
+/* ==================== 一体底板顶部导航栏 ==================== */
+.yj-global-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--shell-bar-h);
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  background: var(--shell-bg-0);
+  min-width: 0;
+  user-select: none;
+}
+
+.yj-bar-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.yj-brand {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  background: var(--shell-accent-grad);
+  color: var(--shell-accent-fg);
+  font: 750 11px/1 var(--font-mono);
+  letter-spacing: -0.04em;
+  flex: none;
+  box-shadow: 0 2px 8px rgba(0, 219, 219, 0.16);
+}
+
+.yj-brand-title {
+  font-size: 13.5px;
+  font-weight: 650;
+  color: var(--shell-fg);
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+
+.yj-brand-proj {
+  font: 500 11px/1 var(--font-mono);
+  color: var(--shell-fg-muted);
+  padding: 3px 6px;
+  border-radius: 5px;
+  background: var(--shell-bg-1);
+  border: 1px solid var(--shell-border);
+}
+
+.yj-bar-sep {
+  width: 1px;
+  height: 16px;
+  background: var(--shell-border);
+  flex: none;
+  margin: 0 2px;
+}
+
+.yj-bar-context {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.yj-bar-ctx-group {
+  display: none;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.yj-shell[data-shell-tool='promptcut'] .yj-bar-ctx-group[data-ctx='promptcut'],
+.yj-shell[data-shell-tool='opencode'] .yj-bar-ctx-group[data-ctx='opencode'],
+.yj-shell[data-shell-tool='canvas'] .yj-bar-ctx-group[data-ctx='canvas'] {
+  display: flex;
+}
+
+.yj-tool-ic-badge {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background: var(--shell-accent-soft);
+  color: var(--shell-accent);
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+
+.yj-tool-ic-badge .yj-rail-ic {
+  width: 14px;
+  height: 14px;
+}
+
+.yj-tool-name {
+  font-weight: 600;
+  font-size: 13.5px;
+  color: var(--shell-fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 260px;
+}
+
+.yj-tool-meta {
+  font-size: 12px;
+  color: var(--shell-fg-muted);
+  white-space: nowrap;
+}
+
+.yj-dirty-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--shell-dirty);
+  flex: none;
+  display: none;
+}
+
+.yj-dirty-dot.is-dirty {
+  display: inline-block;
+}
+
+.yj-tool-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--shell-fg-muted);
+  white-space: nowrap;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--shell-bg-1);
+  border: 1px solid var(--shell-border);
+}
+
+.yj-tool-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--shell-status-wait);
+  flex: none;
+}
+
+.yj-tool-status.is-ready .yj-tool-dot {
+  background: var(--shell-status-ok);
+}
+
+.yj-bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+}
+
+.yj-pc-bar-acts {
+  display: none;
+  align-items: center;
+  gap: 5px;
+}
+
+.yj-shell[data-shell-tool='promptcut'] .yj-pc-bar-acts {
+  display: inline-flex;
+}
+
+.yj-tool-btn {
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--shell-fg-muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex: none;
+  transition: background 0.12s, color 0.12s;
+}
+
+.yj-tool-btn:hover:not(:disabled) {
+  background: var(--shell-bg-3);
+  color: var(--shell-fg);
+}
+
+.yj-tool-btn:disabled {
+  opacity: 0.36;
+  cursor: not-allowed;
+}
+
+.yj-bar-pill {
+  height: 30px;
+  padding: 0 11px;
+  border: 1px solid var(--shell-border);
+  border-radius: 7px;
+  background: var(--shell-bg-1);
+  color: var(--shell-fg);
+  font-size: 12.5px;
+  font-weight: 520;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.12s, border-color 0.12s;
+}
+
+.yj-bar-pill:hover {
+  background: var(--shell-bg-3);
+  border-color: var(--shell-border-strong);
+}
+
+.yj-bar-pill.is-primary {
+  background: var(--shell-accent-grad);
+  color: var(--shell-accent-fg);
+  border-color: transparent;
+  font-weight: 620;
+}
+
+.yj-bar-pill.is-primary:hover {
+  background: var(--shell-accent-grad-hover);
+  border-color: transparent;
+}
+
+.yj-bar-pill .yj-rail-ic {
+  width: 14px;
+  height: 14px;
+}
+
+/* ==================== 左侧浮动圆角卡片面板：Flat 模式 ==================== */
+.yj-sidebar {
+  position: absolute;
+  top: calc(var(--shell-bar-h) + var(--shell-gap));
+  left: var(--shell-gap);
+  width: var(--shell-sidebar-w);
+  height: calc(100% - var(--shell-bar-h) - 16px);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--shell-bg-1);
+  border: 1px solid var(--shell-border);
+  border-radius: 12px;
+  padding: 10px 10px 10px;
+  user-select: none;
+  z-index: 12;
+  overflow: hidden;
+}
+
+.yj-shell[data-shell-tool='promptcut'] .yj-sidebar {
+  height: calc(var(--shell-pc-upper-h) - 16px);
+}
+
+.yj-shell[data-nav='rail'] .yj-sidebar {
+  display: none;
+}
+
+.yj-sb-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-right: 2px;
+}
+
+.yj-sb-section {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.yj-sb-sec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 6px 3px;
+}
+
+.yj-sb-sec-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--shell-fg-faint);
+  letter-spacing: 0.04em;
+}
+
+.yj-sb-add-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 22px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--shell-fg-muted);
+  font-size: 11px;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+}
+
+.yj-sb-add-btn:hover {
+  background: var(--shell-accent-soft);
+  color: var(--shell-accent);
+}
+
+.yj-sb-add-btn .yj-rail-ic {
+  width: 13px;
+  height: 13px;
+}
+
+.yj-sb-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.yj-sb-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  width: 100%;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--shell-fg-muted);
+  text-decoration: none;
+  font-size: 12.8px;
+  font-weight: 480;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+
+.yj-sb-item:hover {
+  background: var(--shell-bg-3);
+  color: var(--shell-fg);
+}
+
+.yj-sb-item.is-active {
+  background: var(--shell-accent-soft);
+  border-color: var(--shell-accent-border);
+  color: var(--shell-fg);
+  font-weight: 580;
+}
+
+.yj-sb-item .yj-rail-ic {
+  width: 15px;
+  height: 15px;
+  opacity: 0.78;
+}
+
+.yj-sb-item.is-active .yj-rail-ic {
+  color: var(--shell-accent);
+  opacity: 1;
+}
+
+.yj-sb-item-title {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.yj-sb-item-meta {
+  font-size: 10.5px;
+  color: var(--shell-fg-faint);
+  font-family: var(--font-mono);
+  flex: none;
+}
+
+.yj-sb-divider {
+  height: 1px;
+  background: var(--shell-border);
+  margin: 0 4px;
+}
+
+/* ==================== 左侧紧凑图标栏 ==================== */
+.yj-app-rail {
+  position: absolute;
+  top: calc(var(--shell-bar-h) + var(--shell-gap));
+  left: 0;
+  width: var(--shell-rail-w);
+  height: calc(100% - var(--shell-bar-h) - 16px);
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  padding: 2px 4px;
+  gap: 6px;
+  background: transparent;
+  user-select: none;
+  z-index: 12;
+}
+
+.yj-shell[data-nav='rail'] .yj-app-rail {
+  display: flex;
+}
+
+.yj-shell[data-shell-tool='promptcut'][data-nav='rail'] .yj-app-rail {
+  height: calc(var(--shell-pc-upper-h) - 16px);
+}
+
+.yj-rail-nav {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+
+/* 左右两侧工具图标块共享同一套 PromptCut 原生圆角瓷砖样式 */
+.yj-rail-btn,
+.yj-pc-sec-btn {
+  position: relative;
+  width: 48px;
+  height: 50px;
+  padding: 0 2px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--shell-fg-muted);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  cursor: pointer;
+  flex: none;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+
+.yj-rail-btn:hover,
+.yj-pc-sec-btn:hover {
+  background: var(--shell-bg-3);
+  color: var(--shell-fg);
+}
+
+.yj-rail-btn.is-active,
+.yj-rail-btn.is-drawer-target,
+.yj-pc-sec-btn.is-active {
+  background: var(--shell-accent-soft);
+  border-color: var(--shell-accent-border);
+  color: var(--shell-accent);
+}
+
+.yj-rail-ic {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex: none;
+}
+
+.yj-rail-label,
+.yj-pc-sec-label {
+  font-size: 10.5px;
+  line-height: 1.1;
+  font-weight: 520;
+}
+
+.yj-rail-sep {
+  width: 30px;
+  height: 1px;
+  background: var(--shell-border);
+  margin: 2px 0;
+  flex: none;
+}
+
+/* 右栏「文件」按钮上的协作者在线角标 */
+.yj-files-badge {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 3px;
+  border-radius: 999px;
+  display: none;
+  place-items: center;
+  background: var(--c-l, var(--shell-accent));
+  color: var(--ci-l, #fff);
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1;
+  box-shadow: 0 0 0 1.5px var(--shell-bg-0);
+}
+
+html[data-color-scheme='dark'] .yj-files-badge {
+  background: var(--c-d, var(--shell-accent));
+  color: var(--ci-d, #111016);
+}
+
+.yj-files-badge.is-on {
+  display: inline-grid;
+}
+
+/* Rail 模式下的推挤式圆角卡片抽屉（切换条目时保持展开，仅手动关闭） */
+.yj-rail-drawer {
+  position: absolute;
+  top: calc(var(--shell-bar-h) + var(--shell-gap));
+  left: var(--shell-rail-w);
+  width: var(--shell-sidebar-w);
+  height: calc(100% - var(--shell-bar-h) - 16px);
+  background: var(--shell-bg-1);
+  border: 1px solid var(--shell-border);
+  border-radius: 12px;
+  padding: 12px 10px;
+  display: none;
+  flex-direction: column;
+  z-index: 14;
+  overflow: hidden;
+}
+
+.yj-shell[data-shell-tool='promptcut'][data-nav='rail'] .yj-rail-drawer {
+  height: calc(var(--shell-pc-upper-h) - 16px);
+}
+
+.yj-shell[data-nav='rail'].is-drawer-open .yj-rail-drawer {
+  display: flex;
+}
+
+.yj-rail-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 4px 10px;
+  border-bottom: 1px solid var(--shell-border);
+  margin-bottom: 8px;
+  flex: none;
+}
+
+.yj-rail-drawer-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--shell-fg);
+}
+
+.yj-rail-drawer-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.yj-rail-drawer-foot {
+  padding-top: 8px;
+  margin-top: 8px;
+  border-top: 1px solid var(--shell-border);
+  flex: none;
+}
+
+.yj-drawer-create {
+  width: 100%;
+  height: 32px;
+  border: 1px dashed var(--shell-border-strong);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--shell-fg);
+  font-size: 12.5px;
+  font-weight: 520;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.yj-drawer-create:hover {
+  background: var(--shell-accent-soft);
+  border-color: var(--shell-accent-border);
+  color: var(--shell-accent);
+}
+
+/* ==================== 左右 8px 拖拽调宽手柄 ==================== */
+.yj-resize-handle {
+  position: absolute;
+  top: calc(var(--shell-bar-h) + var(--shell-gap));
+  width: 8px;
+  height: calc(100% - var(--shell-bar-h) - 16px);
+  z-index: 16;
+  cursor: col-resize;
+  display: none;
+  align-items: center;
+  justify-content: center;
+}
+
+.yj-shell[data-shell-tool='promptcut'] .yj-resize-handle {
+  height: calc(var(--shell-pc-upper-h) - 16px);
+}
+
+.yj-resize-handle::after {
+  content: '';
+  width: 3px;
+  height: 32px;
+  border-radius: 999px;
+  background: transparent;
+  transition: background 0.14s, height 0.14s;
+}
+
+.yj-resize-handle:hover::after,
+.yj-resize-handle.is-active::after {
+  background: var(--shell-accent);
+  height: 44px;
+}
+
+.yj-resize-left {
+  left: calc(var(--shell-left-w) - 8px);
+}
+
+.yj-shell[data-nav='flat'] .yj-resize-left,
+.yj-shell[data-nav='rail'].is-drawer-open .yj-resize-left {
+  display: flex;
+}
+
+.yj-resize-right {
+  right: calc(var(--shell-right-w) - 8px);
+}
+
+.yj-shell.is-files-open .yj-resize-right {
+  display: flex;
+}
+
+/* ==================== 全局统一右侧 56px 工具栏 + 停靠式文件面板槽位 ==================== */
+.yj-right-rail {
+  position: absolute;
+  top: calc(var(--shell-bar-h) + var(--shell-gap));
+  right: 0;
+  width: var(--shell-right-rail-w);
+  height: calc(100% - var(--shell-bar-h) - 16px);
+  z-index: 15;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  padding: 2px 4px;
+  gap: 6px;
+  background: transparent;
+  user-select: none;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.yj-shell[data-shell-tool='promptcut'] .yj-right-rail {
+  height: calc(var(--shell-pc-upper-h) - 16px);
+}
+
+.yj-pc-sections-wrap {
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+
+.yj-shell[data-shell-tool='promptcut'] .yj-pc-sections-wrap {
+  display: flex;
+}
+
+/* 右侧 12px 圆角文件面板布局槽（<yj-overlay> 文件窗口精准贴合此槽） */
+.yj-right-files-slot {
+  position: absolute;
+  top: calc(var(--shell-bar-h) + var(--shell-gap));
+  right: var(--shell-right-rail-w);
+  width: var(--shell-right-panel-w);
+  height: calc(100% - var(--shell-bar-h) - 16px);
+  border-radius: 12px;
+  pointer-events: none;
+  display: none;
+  z-index: 13;
+}
+
+.yj-shell[data-shell-tool='promptcut'] .yj-right-files-slot {
+  height: calc(var(--shell-pc-upper-h) - 16px);
+}
+
+.yj-shell.is-files-open .yj-right-files-slot {
+  display: block;
+}
+
+/* ==================== 右侧主舞台 ==================== */
+.yj-stage {
+  position: absolute;
+  inset: 0;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--shell-bg-0);
+}
+
+/* OpenCode / Canvas 视图也作为 12px 圆角卡片停靠在一体底板上，左右随侧栏平滑重排 */
+.yj-view[data-view='opencode'],
+.yj-view[data-view='canvas'] {
+  position: absolute;
+  top: calc(var(--shell-bar-h) + var(--shell-gap));
+  left: var(--shell-left-w);
+  right: var(--shell-right-w);
+  bottom: var(--shell-gap);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--shell-bg-1);
+  border: 1px solid var(--shell-border);
+  border-radius: 12px;
+  overflow: hidden;
+  transition: left 180ms cubic-bezier(0.16, 1, 0.3, 1), right 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.yj-view[data-view='opencode']:not(.is-active),
+.yj-view[data-view='canvas']:not(.is-active) {
+  display: none;
+}
+
+/* PromptCut 视图占满顶栏下方 100% 宽度（底部时间线全宽） */
+.yj-view[data-view='promptcut'] {
+  position: absolute;
+  inset: 0;
+  min-width: 0;
+  min-height: 0;
+  background: var(--shell-bg-0);
+}
+
+.yj-view[data-view='promptcut']:not(.is-active) {
+  visibility: hidden;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.yj-view.is-active {
+  z-index: 2;
+}
+
+#oc-app {
+  height: 100%;
+  width: 100%;
+  min-height: 0;
+}
+
+/* ==================== PromptCut 全宽 iframe ==================== */
+.yj-pc-body {
+  position: absolute;
+  top: var(--shell-bar-h);
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 1;
+  background: var(--shell-bg-0);
+}
+
+.yj-pc-frame {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  display: block;
+  background: var(--shell-bg-0);
+}
+
+.yj-pc-loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: var(--shell-bg-0);
+  color: var(--shell-fg-muted);
+  font-size: 13px;
+  transition: opacity 0.2s ease;
+  z-index: 2;
+}
+
+.yj-pc-loading.is-hidden {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.yj-pc-spinner {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid var(--shell-border-strong);
+  border-top-color: var(--shell-accent);
+  animation: yj-spin 0.75s linear infinite;
+}
+
+@keyframes yj-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ==================== Canvas 多画布视图 ==================== */
+.yj-canvas-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: grid;
+  place-items: center;
+  padding: 28px 20px;
+  background-color: var(--shell-bg-1);
+  background-image: radial-gradient(var(--shell-canvas-dot) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+.yj-canvas-card {
+  width: 100%;
+  max-width: 590px;
+  padding: 28px 28px 24px;
+  border-radius: 12px;
+  background: var(--shell-bg-2);
+  border: 1px solid var(--shell-border);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.yj-canvas-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.yj-canvas-badge {
+  width: 42px;
+  height: 42px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  background: var(--shell-accent-soft);
+  border: 1px solid var(--shell-accent-border);
+  color: var(--shell-accent);
+  flex: none;
+}
+
+.yj-canvas-title {
+  margin: 0;
+  font-size: 16.5px;
+  font-weight: 640;
+  color: var(--shell-fg);
+}
+
+.yj-canvas-sub {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  color: var(--shell-fg-muted);
+}
+
+.yj-canvas-ref-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--shell-accent-soft);
+  border: 1px solid var(--shell-accent-border);
+  font-size: 12.5px;
+  color: var(--shell-fg);
+}
+
+.yj-canvas-ref-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--shell-accent);
+  flex: none;
+}
+
+.yj-canvas-desc {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.65;
+  color: var(--shell-fg-muted);
+}
+
+.yj-canvas-desc strong {
+  color: var(--shell-fg);
+}
+
+.yj-canvas-map {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.yj-canvas-node {
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--shell-border);
+  background: var(--shell-bg-1);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.yj-canvas-node.is-next {
+  border-style: dashed;
+  border-color: var(--shell-border-strong);
+}
+
+.yj-canvas-node-k {
+  font-size: 12.5px;
+  font-weight: 620;
+  color: var(--shell-fg);
+}
+
+.yj-canvas-node-v {
+  font-size: 11.5px;
+  color: var(--shell-fg-muted);
+  line-height: 1.45;
+}
+
+.yj-canvas-node-st {
+  margin-top: 4px;
+  font: 520 10.5px/1 var(--font-mono);
+  color: var(--shell-fg-faint);
+}
+
+.yj-canvas-node-st.is-live {
+  color: var(--shell-accent);
+}
+
+.yj-canvas-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.yj-canvas-cta {
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 8px;
+  border: 1px solid var(--shell-border);
+  background: var(--shell-bg-1);
+  color: var(--shell-fg);
+  font-size: 12.5px;
+  font-weight: 540;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: background 0.12s, border-color 0.12s;
+}
+
+.yj-canvas-cta:hover {
+  background: var(--shell-bg-3);
+  border-color: var(--shell-border-strong);
+}
+
+.yj-canvas-cta.is-primary {
+  background: var(--shell-accent-grad);
+  color: var(--shell-accent-fg);
+  border-color: transparent;
+  font-weight: 620;
+}
+
+.yj-canvas-cta.is-primary:hover {
+  background: var(--shell-accent-grad-hover);
+}
+
+/* ==================== 移动端 Plan A 专属元素（桌面端默认隐藏） ==================== */
+.yj-mob-topbar,
+.yj-mobile-list-view,
+.yj-mobile-tabbar {
+  display: none;
+}
+
+.yj-mobile-chat-btn {
+  position: relative;
+}
+
+.yj-mobile-chat-badge {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: #d92d20;
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+  box-shadow: 0 0 0 1.5px var(--shell-bg-0);
+}
+.yj-mobile-chat-badge[hidden] {
+  display: none;
+}
+
+/* ==================== 移动端 Plan A 模式（<= 760px 或 ?mobile=1） ==================== */
+.yj-shell[data-mobile='1'] {
+  --shell-bar-h: calc(56px + env(safe-area-inset-top, 0px));
+  --shell-tabbar-h: calc(56px + env(safe-area-inset-bottom, 0px));
+}
+
+.yj-shell[data-mobile='1'].is-kb-open {
+  --shell-tabbar-h: 0px;
+}
+
+/* 隐藏全部桌面端栏、顶栏与手柄 */
+.yj-shell[data-mobile='1'] .yj-global-bar,
+.yj-shell[data-mobile='1'] .yj-sidebar,
+.yj-shell[data-mobile='1'] .yj-app-rail,
+.yj-shell[data-mobile='1'] .yj-rail-drawer,
+.yj-shell[data-mobile='1'] .yj-right-rail,
+.yj-shell[data-mobile='1'] .yj-resize-handle {
+  display: none !important;
+}
+
+/* 移动端 Plan A 顶部导航栏（48px + top safe-area） */
+.yj-shell[data-mobile='1'] .yj-mob-topbar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--shell-bar-h);
+  padding: env(safe-area-inset-top, 0px) 10px 0 8px;
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  background: var(--shell-bg-0);
+  border-bottom: 1px solid var(--shell-border);
+  user-select: none;
+}
+
+/* 列表模式顶栏（List / 文件 Tab） */
+.yj-mob-bar-list {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  gap: 8px;
+}
+
+.yj-shell[data-mobile='1'][data-mobile-mode='list'] .yj-mob-bar-list {
+  display: flex;
+}
+
+.yj-mob-list-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.yj-mob-list-brand .yj-brand {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  font-size: 12px;
+}
+
+.yj-mob-list-brand .yj-brand-title {
+  font-size: 15.5px;
+}
+
+.yj-mob-list-tabname {
+  font-size: 15.5px;
+  font-weight: 600;
+  color: var(--shell-fg-muted);
+}
+
+.yj-mob-list-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.yj-mob-topbar .yj-tool-btn {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+}
+
+.yj-mob-topbar .yj-tool-btn .yj-rail-ic {
+  width: 20px;
+  height: 20px;
+}
+
+.yj-mob-online-pill {
+  height: 38px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--shell-border);
+  background: var(--shell-bg-1);
+  color: var(--shell-fg);
+  font-size: 13.5px;
+  font-weight: 560;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.yj-mob-online-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--shell-status-ok);
+  flex: none;
+}
+
+/* 详情模式顶栏（Detail：左 ‹ 44×44 + 中 真正居中双行标题/在线状态 + 右 导出/💬） */
+.yj-mob-bar-detail {
+  display: none;
+  grid-template-columns: 44px minmax(0, 1fr) auto;
+  align-items: center;
+  width: 100%;
+  gap: 4px;
+}
+
+.yj-shell[data-mobile='1'][data-mobile-mode='detail'] .yj-mob-bar-detail {
+  display: grid;
+}
+
+/* 会话/画布 详情页右侧仅 1 个 44px 聊天按钮，与左侧 44px 返回按钮完全对称，标题数学居中 */
+.yj-shell[data-mobile='1'][data-mobile-mode='detail']:not([data-shell-tool='promptcut']) .yj-mob-bar-detail {
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+}
+
+.yj-mob-back-btn {
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--shell-fg);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.yj-mob-back-btn:active {
+  background: var(--shell-bg-3);
+}
+
+.yj-mob-back-btn .yj-rail-ic {
+  width: 22px;
+  height: 22px;
+}
+
+.yj-mob-detail-center {
+  border: 0;
+  background: transparent;
+  padding: 2px 4px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  cursor: pointer;
+  border-radius: 8px;
+}
+
+.yj-mob-detail-center:active {
+  background: var(--shell-bg-3);
+}
+
+.yj-mob-detail-title {
+  max-width: 100%;
+  font-size: 15.5px;
+  font-weight: 620;
+  line-height: 1.22;
+  color: var(--shell-fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.yj-mob-detail-sub {
+  max-width: 100%;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  line-height: 1.2;
+  color: var(--shell-fg-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.yj-mob-detail-right {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.yj-mob-export-btn {
+  display: none;
+  height: 38px;
+  padding: 0 13px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--shell-accent-grad);
+  color: var(--shell-accent-fg);
+  font-size: 13.5px;
+  font-weight: 620;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.yj-shell[data-mobile='1'][data-shell-tool='promptcut'] .yj-mob-export-btn {
+  display: inline-flex;
+}
+
+.yj-mob-icon-40 {
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--shell-fg-muted);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.yj-mob-icon-40 .yj-rail-ic {
+  width: 20px;
+  height: 20px;
+}
+
+.yj-mob-icon-40:active,
+.yj-mob-icon-40.is-active {
+  background: var(--shell-accent-soft);
+  color: var(--shell-accent);
+}
+
+/* 移动端二级列表页（会话 / 剪辑 / 画布，覆盖在主舞台上方） */
+.yj-shell[data-mobile='1'][data-mobile-mode='list']:not(.is-mobile-files) .yj-mobile-list-view {
+  display: flex;
+  flex-direction: column;
+  position: absolute;
+  top: var(--shell-bar-h);
+  left: 0;
+  right: 0;
+  bottom: var(--shell-tabbar-h);
+  z-index: 18;
+  background: var(--shell-bg-0);
+  overflow-y: auto;
+  padding: 14px 14px 20px;
+  gap: 10px;
+}
+
+.yj-mob-list-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 2px 4px;
+}
+
+.yj-mob-list-heading {
+  font-size: 16px;
+  font-weight: 650;
+  color: var(--shell-fg);
+}
+
+.yj-mob-list-create {
+  height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--shell-accent-grad);
+  color: var(--shell-accent-fg);
+  font-size: 12.5px;
+  font-weight: 620;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+}
+
+.yj-mob-list-create .yj-rail-ic {
+  width: 14px;
+  height: 14px;
+}
+
+.yj-mob-card-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.yj-mob-row {
+  width: 100%;
+  min-height: 58px;
+  padding: 10px 12px;
+  border: 1px solid var(--shell-border);
+  border-radius: 12px;
+  background: var(--shell-bg-1);
+  color: var(--shell-fg);
+  text-decoration: none;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s;
+}
+
+.yj-mob-row:active {
+  background: var(--shell-bg-3);
+}
+
+.yj-mob-row.is-active {
+  border-color: var(--shell-accent-border);
+  background: color-mix(in srgb, var(--shell-accent) 8%, var(--shell-bg-1));
+}
+
+.yj-mob-row-ic {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: var(--shell-accent-soft);
+  color: var(--shell-accent);
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+
+.yj-mob-row-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.yj-mob-row-title {
+  font-size: 14px;
+  font-weight: 580;
+  color: var(--shell-fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.yj-mob-row-sub {
+  font-size: 12px;
+  color: var(--shell-fg-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.yj-mob-row-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.yj-mob-row-pill {
+  font: 520 11px/1 var(--font-mono);
+  color: var(--shell-fg-muted);
+  padding: 4px 7px;
+  border-radius: 999px;
+  background: var(--shell-bg-2);
+  border: 1px solid var(--shell-border);
+}
+
+.yj-mob-row-avs {
+  display: inline-flex;
+  align-items: center;
+}
+
+.yj-mob-av {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: inline-grid;
+  place-items: center;
+  background: var(--c-l);
+  color: var(--ci-l);
+  font-size: 10px;
+  font-weight: 700;
+  box-shadow: 0 0 0 1.5px var(--shell-bg-1);
+}
+
+html[data-color-scheme='dark'] .yj-mob-av {
+  background: var(--c-d);
+  color: var(--ci-d);
+}
+
+.yj-mob-av + .yj-mob-av {
+  margin-left: -4px;
+}
+
+.yj-mob-chev {
+  width: 15px;
+  height: 15px;
+  color: var(--shell-fg-faint);
+}
+
+/* 移动端详情主舞台（全宽，介于 48px 顶栏与 56px 底部 Tab 栏之间） */
+.yj-shell[data-mobile='1'] .yj-view[data-view='opencode'],
+.yj-shell[data-mobile='1'] .yj-view[data-view='canvas'] {
+  top: var(--shell-bar-h);
+  left: 0;
+  right: 0;
+  bottom: var(--shell-tabbar-h);
+  border: 0;
+  border-radius: 0;
+  transition: none;
+}
+
+.yj-shell[data-mobile='1'] .yj-pc-body {
+  top: var(--shell-bar-h);
+  bottom: var(--shell-tabbar-h);
+}
+
+.yj-shell[data-mobile='1'] .yj-right-files-slot {
+  top: var(--shell-bar-h);
+  left: 0;
+  right: 0;
+  bottom: var(--shell-tabbar-h);
+  width: 100%;
+  height: auto;
+  border-radius: 0;
+}
+
+.yj-shell[data-mobile='1'] .yj-canvas-body {
+  padding: 16px 14px;
+}
+.yj-shell[data-mobile='1'] .yj-canvas-card {
+  padding: 20px 18px 18px;
+}
+.yj-shell[data-mobile='1'] .yj-canvas-map {
+  grid-template-columns: 1fr;
+}
+
+/* 单一 56px (+ bottom safe-area) 移动端 4-Tab 底部导航栏 */
+.yj-shell[data-mobile='1'] .yj-mobile-tabbar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: var(--shell-tabbar-h);
+  padding: 4px 6px env(safe-area-inset-bottom, 0px);
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: center;
+  background: var(--shell-bg-1);
+  border-top: 1px solid var(--shell-border);
+  z-index: 25;
+  user-select: none;
+}
+
+.yj-shell[data-mobile='1'].is-kb-open .yj-mobile-tabbar {
+  display: none;
+}
+
+.yj-mob-tab {
+  position: relative;
+  height: 46px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--shell-fg-muted);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  cursor: pointer;
+  transition: color 0.12s, background 0.12s;
+}
+
+.yj-mob-tab.is-active {
+  color: var(--shell-accent);
+  background: var(--shell-accent-soft);
+}
+
+.yj-mob-tab .yj-rail-ic {
+  width: 19px;
+  height: 19px;
+}
+
+.yj-mob-tab-label {
+  font-size: 10.5px;
+  line-height: 1.1;
+  font-weight: 540;
+}
+
+.yj-mob-tab .yj-files-badge {
+  top: 4px;
+  right: calc(50% - 22px);
+}

@@ -1,0 +1,293 @@
+{
+  "summary": "Build a Vite visual mockup of the yj-studio overlay on an OpenCode-like page, review it from 3 angles with screenshots, fix",
+  "agentCount": 5,
+  "logs": [
+    "Build done",
+    "Review found 19 issues (2 must-fix)",
+    "[fix-mockup] failed: You've hit your 5-hour limit · resets 5:40am (Asia/Tokyo) · out of usage credits"
+  ],
+  "result": {
+    "build": "The mockup is finished and builds cleanly (`npx vite build` exits 0). I ran it on a temporary server at 127.0.0.1:20004 (a port-gate port) and checked it in headless Chrome over the DevTools protocol. Across all 10 checks the browser console showed no errors and no warnings. The server and Chrome are both stopped by PID and the temporary profiles are deleted, so nothing is running now and there is no link for the user yet.\n\n**To start it for the user (from Windows):**\n```\ncd ~/yj-studio-mockup && MOCK_HOST=$(tailscale ip -4) MOCK_PORT=$(port-gate alloc) npx vite\n```\nThen open `http://neco9tian-fn60g-we:<port>/` on Windows. vite exits with an error if `MOCK_PORT` is missing; `strictPort` is on. The nickname dialog appears the first time; after \"进入\" the 60-second loop starts.\n\n**Files** (all under /home/neco9tian/yj-studio-mockup; dashboard: http://neco9tian-fn60g-we:20000/files#/a/neco9tian/yj-studio-mockup/src):\n- Setup and docs: `package.json` (vite 8.4.1 in this directory's node_modules), `vite.config.js`, `index.html`, `README.md` (http://neco9tian-fn60g-we:20000/files#/a/neco9tian/yj-studio-mockup/README.md). The README covers how to start it, the URL parameters, the directory layout, and which module maps to which part of the real implementation.\n- `src/replica/`: the OpenCode look-alike background. 6 sessions; A has 30 messages, B 30, C 24; light and dark themes; sidebar becomes a drawer at phone width.\n- `src/overlay/`: the layer to review. `core/` holds the shadow host, bus, store, palette, identity dialog, config, feature toggles, disposer, launcher and `adapter.js`, the only place that knows OpenCode's DOM. `ui/` holds the windows, icons, avatars and tooltip. Then `files/`, `chat/`, `presence/`, `eyes/`, and `cursors/` (including `sampler.js` for sending).\n- `src/demo/`: `script.js` (the three fake users), `timeline.js`, `fakenet.js` (0.5–1 s delay, order kept per user), `controls.js/css` (the control bar).\n- `tools/cdp.py`, `tools/scenarios.py`: the checks and screenshots. Re-run them by writing the port to `.devport` first.\n\n**Screenshots** (/home/neco9tian/yj-studio-mockup/shots/, dashboard http://neco9tian-fn60g-we:20000/files#/a/neco9tian/yj-studio-mockup/shots):\n- The three requested 1600×900 / 390 shots: `light-03-wang-shaking.png`, `dark-00-plain.png`, `mobile-1.png`.\n- Timeline moments: `light-01` … `light-06`.\n- Following 小王 and seeing his cursor shake: `follow-1/2`.\n- Eye arrows: `arrows-1-down.png` (↓), `arrows-2-in-after-scroll.png`.\n- Others: `switch-session-b`, `dark-01/02`, `panels-1…4` (floating, docked, 1280, minimized), `wide-1920`, `narrow-1280`, `mobile-2/3` (drawers), `dialog-light`, `toggles-all-off`.\n\n**What I confirmed in the screenshots and checks:**\n- **Eyes, all three states:** ↑ pinned to the top edge, with 小王 and 小李 side by side. ↓ appears once I scroll to the top. While scrolling slowly down, the state changes from down to in, and at that point the arrow disappears and the eye sits at the matching height with a faint line pointing at the row. Clicking an eye scrolls smoothly to that person (the state goes from up to in).\n- **Cursors:** they move and are interpolated. 小李's cursor shows on the sidebar session item and on the title bar. 小王's shake at line 14 (`[remember]`) enlarges the name tag and pulses rings around the cursor. Cursors fade after 3 s without movement, only show for people in my session, and are hidden at phone width.\n- **Presence:** bubbles with initials on the session list. 小李's bubble moves from B to A. Avatars in the title bar. \"小王、小李 也在这个会话里 · 两人同时提问，回答会混在一起\" appears above the input box. 小陈 shows on the src row in the files panel and on the launcher's files button.\n- **Chat:** messages arrive. When chat is closed, the launcher badge counts up (reached 4) and a short preview pops up above the launcher. System lines are faint.\n- **Files panel:** floats, docks to the right (files and chat stack), minimizes, and becomes a bottom drawer on phones.\n- **Toggles:** switching each of the five off and back on works independently. With all five off, the layer keeps only 3 core style blocks and 9 core nodes; everything belonging to the modules is gone.\n\n**Decisions I made that weren't in the spec:**\n1. Initials skip a leading 小/老/阿/大, so 小王 shows 王. Otherwise all three demo users would show 小.\n2. When someone shakes their cursor, their eye pulses too. With 我 at the bottom of the conversation, 小王's code block is off-screen and the shake would otherwise go unseen. The eye's tooltip changes to \"在指着什么 · 点一下跳过去\".\n3. Shake is detected on the sender side (4 back-and-forth moves within 900 ms) and sent as a flag. At 2 updates per second the receiver can't detect it from positions.\n4. Positions are never sent as pixels. The view position is \"message id + percent\" at the centre of the viewport; a cursor is an anchor (message / session item / title bar / input box / sidebar + fx, fy). This is why cursors follow the content when the page scrolls.\n5. Docking to the right adds `body{margin-right}` to push the page over; it doesn't change any OpenCode nodes.\n6. A one-line note in the chat title: \"只在这几个人之间，不发给 AI\".\n7. Palette: 12 colours. Every light-theme colour has at least 3.67:1 contrast on white (amber is the lowest), and every dark-theme colour at least 7:1 on #101010.\n\n**Not done, or not sure:**\n- Docking uses a `body` margin. On the real OpenCode, if its root layout is `position: fixed`, the page won't be pushed over. This needs testing on the real page.\n- `adapter.js` uses the look-alike's `data-oc-*` selectors and the `#/session/X` hash route. Real OpenCode 2.4.4 selectors still need to be filled in.\n- Close colour pairs: 蓝/天蓝, 琥珀/朱红, 粉紫/绯红. They're only a risk once more than about 6 people are online.\n- At phone width, the \"也在这个会话里\" notice is cut to \"小王、小李 也在这个会…\" so it doesn't hit the launcher.\n- A floating window keeps its saved position when the browser window shrinks; it is only clamped to stay on screen and out of the launcher column. At 1280 it can cover part of the input box. Default positions do avoid the input box.\n- `--virtual-time-budget` screenshots barely advance the timeline, so all screenshots were taken in real time over DevTools instead.\n- `tmp.DZMZXk6KyP` in the project directory is not mine; I left it alone.",
+    "issues": [
+      {
+        "severity": "must-fix",
+        "where": "Chat window at a 1280-wide viewport",
+        "problem": "The floating chat window covers OpenCode's send button and the right part of the input box. The spec forbids this.",
+        "evidence": "shots/panels-4-1280-minimized.png: the chat window spans about x 876-1216, y 348-770. The input's send button sits at about (1150,760) and is hidden, with only a sliver showing at the window's bottom-left edge. The input box itself is covered from x 876 to 868+. The agent's report admits that a saved position 'can cover part of the input box' at 1280.",
+        "fix": "When clamping a floating window, treat the input box's rectangle (from adapter) as an exclusion zone, the same way the launcher column is treated. Clamp on every resize, not only when the window first opens. If there is no room, move the window above the input box or shrink its height.",
+        "lens": "visual"
+      },
+      {
+        "severity": "should-fix",
+        "where": "Eyes pinned to the top or bottom edge (eyes.js:82, 124-131)",
+        "problem": "Pinned eyes are laid out from right to left starting at content.right+80. With two people, the left one extends back into the message column and covers the code block header, including the '复制' button. The same happens in docked mode and at 1920.",
+        "evidence": "wide-1920.png: 小李↑ at about x 1395-1465 sits on top of the tsx code block's '复制' button (block edge x 1463). light-03 and dark-00: 小李↑ at x 1233-1305 overlaps the top-right corner of the code block (edge x 1303). panels-2-docked.png shows the same. Code: `let x = rightEdge; ... x -= w` keeps extending left with no lower limit at content.right.",
+        "fix": "Keep pinned eyes in the right gutter: stack them vertically at the edge, or shrink them to bare 22px initial circles when side by side. If the gutter is still too narrow, collapse them into one '+N' pill rather than letting them cover the message column.",
+        "lens": "visual"
+      },
+      {
+        "severity": "should-fix",
+        "where": "Stacked avatars everywhere (core/host.css:74; presence.css:25,28)",
+        "problem": "Each later avatar covers 32% of the one before it, so the initial on the covered avatar is cut off and can't be read. The spec puts initials on avatars precisely so people can be told apart when colours repeat, and these stacks undo that.",
+        "evidence": "light-03: the sidebar bubble on 重构登录页 shows only a fragment of 李's initial under 王 (it reads like '丢'). The title-bar avatars show half a 王. The '小王、小李 也在这个会话里' notice shows half a 王. mobile-1/2: in the launcher row, 我 is half covered. Rule: `.yj-stack > .yj-av + .yj-av { margin-left: calc(var(--s) * -0.32) }`.",
+        "fix": "Draw the earlier avatar on top (row-reverse or a descending z-index), so the visible part carries the initial. Or reduce the overlap to about 15-20% and give each avatar a 1.5px ring in the surface colour. For 16px avatars, place them side by side with no overlap.",
+        "lens": "visual"
+      },
+      {
+        "severity": "should-fix",
+        "where": "Palette: amber and mustard in the light theme (core/palette.js:3,6,13)",
+        "problem": "Labels on amber and mustard use white text. White on #B87800 is about 3.67:1, below 4.5:1, and the eye pill, cursor name tag and avatar initials are all small text (12px/600). The code comment says 'the text on them is dark', but the code sets inkL to #ffffff, so code and comment disagree. In the light-theme screenshots, the white '小王' on the amber eye pill is clearly harder to read than '小李' on green.",
+        "evidence": "palette.js line 3: comment '黄色系（琥珀、芥黄）在浅色主题上压暗…上面的字用深色'. Line 6: `{ key: 'amber', light: '#B87800', ..., inkL: '#ffffff' }`; mustard on line 13 is the same. The agent's own report says 'amber is the lowest at 3.67:1'. Eye pill: eyes.css:3 `font-size: 12px; font-weight: 600; color: var(--ci)`. Screenshots: light-03, follow-1 (amber name tag '小王').",
+        "fix": "Set amber and mustard to inkL '#1f1400' / '#1c1900' (dark text on amber is about 5.7:1). Or darken amber further to about #9A6400 so white text reaches 4.5:1. Separately, check every inkL for at least 4.5:1 against its own colour, not only each colour against the white background.",
+        "lens": "visual"
+      },
+      {
+        "severity": "should-fix",
+        "where": "Launcher in docked mode at 1280",
+        "problem": "Once the panels are docked, the launcher moves into the message column, covering the code block's '复制' button and the right edge of message content.",
+        "evidence": "panels-3-docked-1280.png: the launcher sits at about x 843-886, y 510-670, over the right edge of the text code block (edge x 868). The header's '复制' shows only '复'.",
+        "fix": "When panels are docked, move the launcher into the docked sidebar's header or bottom, or put it to the left of the docked sidebar but inside OpenCode's right gutter (the area outside the message column).",
+        "lens": "visual"
+      },
+      {
+        "severity": "nit",
+        "where": "'也在这个会话里' notice",
+        "problem": "The notice floats above the input box and covers message content when the content reaches the bottom. It also sits at almost the same height as the '↓' eye, so the bottom edge gets crowded.",
+        "evidence": "arrows-2-in-after-scroll.png: the notice covers the diff lines '...p: 20px; }'. arrows-1-down.png: the notice (y 758) and 小王↓ (y 753) sit side by side on the same line.",
+        "fix": "Give the notice a solid background and attach it to the top edge of the input box (one piece with the input card). Or move pinned-bottom eyes up so they sit above the notice.",
+        "lens": "visual"
+      },
+      {
+        "severity": "nit",
+        "where": "Nickname dialog (identity.css)",
+        "problem": "The scrim is only #00000026 (15%), so the modal barely stands out from the page. Eyes, avatars and toasts behind it are still bright, and it looks unfinished. The colour row shows a dot plus '蓝' plus a highlighted swatch, which says the same thing twice. The palette swatches include pale ones (taken colours), with no explanation of what pale means.",
+        "evidence": "dialog-light.png: the page behind the dialog is almost undimmed, and the 小王 eye pill and the sidebar bubble are still bright. The swatch row starts with three pale blocks: beige, pale blue and pale lilac.",
+        "fix": "Raise the light-theme modal scrim to about 30-40%, or add a light blur. Keep only one of '你的颜色：● 蓝' and the swatch row. If the swatch row stays, add a tooltip such as '已被小王占用' to the pale swatches.",
+        "lens": "visual"
+      },
+      {
+        "severity": "nit",
+        "where": "Launcher's online count",
+        "problem": "The launcher shows three avatars (我/王/李) with '4' under them. 小陈 is shown separately as a badge on the files button, so the count and the avatars don't match, and the 陈 badge at the button's bottom-left corner looks crowded.",
+        "evidence": "light-03 and others: the launcher shows the avatars 我 王 李, the number 4, and 陈 hanging off the bottom-left corner of the files icon (x 1551, y 833).",
+        "fix": "Show all online people in the avatar stack (people in the files panel get a small folder badge). Or change the number to a total online count with a clear label.",
+        "lens": "visual"
+      },
+      {
+        "severity": "should-fix",
+        "where": "src/overlay/presence/presence.js (session bubbles: tx = r.right - 8 - BUBBLE - i*(BUBBLE*0.7), z-index 10-i) and header avatar stack (stackHtml in ui/avatar.js)",
+        "problem": "When two people are on the same session, the stacked bubbles and title-bar avatars cover about half of the lower avatar's initial. In the session list, 小李's「李」shows only its left half under 小王's bubble. In the title bar, 小王's「王」is half covered by 小李. Decision 1 says initials are shown everywhere because colours repeat once there are more people than colours, so an initial that can't be read defeats that. It is worst on the 18px session bubble.",
+        "evidence": "/home/neco9tian/yj-studio-mockup/shots/review-spec-full-031.5.png (session item 重构登录页 at about x=270–295,y=158, and top-right header at about x=1480–1520). Enlarged: /home/neco9tian/yj-studio-mockup/shots/review-spec-zoom-bubbles.png (green 李 bubble cut to half by the 王 bubble) and /home/neco9tian/yj-studio-mockup/shots/review-spec-zoom-head.png (王 half covered by 李). Same overlap in review-spec-full-019.6.png and narrow-1280.png.",
+        "fix": "Shrink the overlap so each initial stays readable (offset of at least about 0.85×size, or overlap only the ring and not the glyph). Or put the most recently arrived person on top and show the initial of the person underneath at the side. For 3 or more people, use the existing '+N' style instead of stacking deeper.",
+        "lens": "spec"
+      },
+      {
+        "severity": "should-fix",
+        "where": "src/overlay/ui/windows.js layout(): the squeeze (body margin-right: dockWidth) is applied while any docked window is open, including minimized ones",
+        "problem": "Minimizing a docked panel only shrinks it to its 40px title bar. The page stays pushed over by the full dock width, so a large empty strip is left on the right (380×860 at 1600×900). Minimizing a docked panel gains no room for OpenCode and looks broken.",
+        "evidence": "/home/neco9tian/yj-studio-mockup/shots/review-spec-win-min.png: files panel docked then minimized. Window rect [1220,0,380,40], body margin-right still 380px (logged by the review windows scenario), and the area x=1220–1600, y=40–900 is blank.",
+        "fix": "When every docked window is minimized, release the squeeze: collapse to a narrow vertical tab or strip at the right edge (or set margin-right to that strip's width). Alternatively, take minimized docked windows out of the docked column and return them as floating title bars or launcher state.",
+        "lens": "spec"
+      },
+      {
+        "severity": "should-fix",
+        "where": "src/overlay/files/files.css lines 57–58 (:host([data-mobile]) .yj-fm-acts [data-act='rename'], [data-act='download'] { display:none }) together with files.js click handler (tapping a file only sets `selected`)",
+        "problem": "At phone width the file drawer shows only the delete action on each row. Download and rename are hidden, and nothing else gives access to them: tapping a file only selects it, with no menu or action sheet. Decision 6 requires per-row actions download, rename and delete, and decision 9 requires the mobile drawer to keep working.",
+        "evidence": "/home/neco9tian/yj-studio-mockup/shots/review-spec-mobile-files.png (390×844 drawer): every row has only a trash icon. Code: files.css:58 hides rename and download under data-mobile; files.js:243-245 tapping a non-folder row only does `selected = name; render()`.",
+        "fix": "On mobile, show a '⋯' button per row, or show the action row when a file is selected, that opens a small sheet with 下载 / 改名 / 删除. Or keep all three icons visible for the selected row only.",
+        "lens": "spec"
+      },
+      {
+        "severity": "nit",
+        "where": "src/overlay/eyes/eyes.js frame(): rightEdge = min(content.right + 80, sr.right - 62); several 'up'/'down' eyes are laid out leftwards from rightEdge",
+        "problem": "At 1280 width, when two or more eyes are pinned to the top or bottom edge they extend left into the message column. They cover message content and the code block's「复制」button at the top edge. Decision 3 places eyes on the right edge of the message area. At 1600 and wider they stay in the gutter.",
+        "evidence": "/home/neco9tian/yj-studio-mockup/shots/review-spec-1280.png and narrow-1280.png. DOM at 1280×800, t≈20: message column right edge = 1144, 小李's ↑ eye spans x 1068–1140 and 小王's 1146–1218. In narrow-1280.png the tsx block's「复制」at about (1120,55) is hidden behind the 小李 ↑ pill.",
+        "fix": "When the gutter is too narrow for side-by-side eyes, stack them vertically along the right edge, or collapse them to initial-only pills (e.g. '李↑') so they fit in the gutter. Reserve the full nickname for the 'in' state or for hover.",
+        "lens": "spec"
+      },
+      {
+        "severity": "must-fix",
+        "where": "src/overlay/presence/presence.js:63 (renderPop, 在线名单弹层)",
+        "problem": "The session id that arrives from outside (peer:location.loc.sessionId) is placed into the data-go=\"...\" attribute of the innerHTML template with no escaping at all. A crafted sessionId closes the attribute and injects tags, so script runs inside the visuhive.com page. That is the XSS that can steal the account. The XSS test passed only because the name and chat text go through esc(); this one path has no esc.",
+        "evidence": "Measured over DevTools: bus.emit('peer:location',{id:'evil',loc:{kind:'session',sessionId:'A\\\\\"><img src=x onerror=window.__x3=1>'}}), then clicked the launcher's 在线的人 button. Result: window.__x3 === 1 and the popover contains 1 <img>. The popover innerHTML reads `data-go=\"A\\\"><img src=\"x\" onerror=\"window.__x3=1\">\"&gt;...`. The backslash makes the CSS selector in adapter.sessionTitle valid, so the code no longer throws before reaching innerHTML. Screenshot: /home/neco9tian/yj-studio-mockup/shots/review-robust-xss-sessionid.png",
+        "fix": "Build this row with createElement and set btn.dataset.go = sessionId. At minimum, wrap it in esc(). Better, validate sessionId, msgId and similar ids against a whitelist such as /^[\\w-]{1,64}$/ in store/bus when they enter, and drop the event if they don't match.",
+        "lens": "robust"
+      },
+      {
+        "severity": "should-fix",
+        "where": "src/overlay/chat/chat.js:52-56,61; core/launcher.js:76; presence/presence.js:32,58-66,85,96,101,148; cursors/cursors.js:83; core/identity.js:37,41; files/files.js:47,61-62,87-94,114-139,152,175,224,232",
+        "problem": "The task requires that nicknames and chat text be shown only through textContent, with no innerHTML concatenation of user content. In practice almost every module builds a template string and assigns it to innerHTML, with esc() applied to the user content. esc() escapes & < > \" correctly, and no bypass was found, apart from the case above where esc was forgotten. But the safety depends entirely on every concatenation remembering esc. The must-fix above is exactly a case where it was forgotten. Even cursors.js:83, where only the name is written, uses innerHTML = esc(p.name) rather than textContent.",
+        "evidence": "grep -n innerHTML src/overlay finds 20 assignments, and the user-content ones are listed under where. As a counter-check, a peer:join name and chat text of `<img src=x onerror=\"window.__x1=1\">` were escaped (window.__x1 stayed undefined, the popover showed &lt;img...), so esc() itself works. The problem is the pattern.",
+        "fix": "Render user content with DOM construction plus textContent: a small h(tag, attrs, ...children) helper that puts strings in as text nodes, with attributes written through setAttribute/dataset. Keep innerHTML only for static templates and icons with no external data. eyes.js already does this (textContent / dataset.tip) and can serve as the model.",
+        "lens": "robust"
+      },
+      {
+        "severity": "should-fix",
+        "where": "src/overlay/core/adapter.js:8,22,36,90; core/palette.js:20-23; core/store.js:31-33",
+        "problem": "Remote msgId and sessionId are concatenated directly into querySelector selectors without CSS.escape. One invalid id makes the eyes module's frame function throw on every frame, about 66 errors per second, and the throw happens before all the eyes are placed, so everyone's eyes freeze. A non-numeric colorIdx makes colorStyle read PALETTE[NaN].light and throw. Nothing on the receiving side validates any of these.",
+        "evidence": "emit peer:view {msgId:'a\"]'}: 132 instances of `[yj] frame SyntaxError: ... '[data-msg-id=\"a\"]\"]' is not a valid selector at adapter.message → viewToY` within 2 seconds. emit peer:join {colorIdx:'x'}: `TypeError: Cannot read properties of undefined (reading 'light') at colorStyle`. Screenshot: /home/neco9tian/yj-studio-mockup/shots/review-robust-bad-coloridx.png",
+        "fix": "Use CSS.escape(id) for every id put into a selector. Validate and normalise at store entry (peer:join/location/view/cursor): ids must match a whitelist, colorIdx must be an integer (Number.isInteger) and be taken modulo the palette size, and non-conforming events are dropped. This also blocks the must-fix above at the source.",
+        "lens": "robust"
+      },
+      {
+        "severity": "should-fix",
+        "where": "src/overlay/ui/windows.js clampRect / layout (default position of the chat window after the window changes size)",
+        "problem": "Windows opened at 1600×900, then the browser shrunk to 1280×800. The chat window keeps its old y and is only clamped into the viewport, with no check against the composer. It covers the right half of OpenCode's input box and the send button. The spec says not to cover OpenCode's input box and send button. The default position avoids them, but after a resize they are covered.",
+        "evidence": "/home/neco9tian/yj-studio-mockup/shots/review-robust-1280-light.png: the chat window rect is x 876–1216, y 349–769, while the composer is x 416–1176, top 681. The send button is fully hidden under the chat window. It is the same at 1280×720 (review-robust-1280x720-dark.png, chat y 292–712 vs composer top 601).",
+        "fix": "In layout, when a window has not been dragged by the user (or always), avoid the composer rect: if it overlaps, move the window up to composer.top-12, and shrink its height if needed. Or recompute defaultRect on resize.",
+        "lens": "robust"
+      },
+      {
+        "severity": "nit",
+        "where": "src/overlay/ui/windows.js layout() (mobile branch) / onMobileChange",
+        "problem": "With both files and chat open on desktop, resizing the window to 390 leaves both windows open as bottom drawers stacked at the same position. Files is hidden under chat, which contradicts 'only one open at a time'. Opening a window does close the others (open()), but switching to mobile does not.",
+        "evidence": "DOM: after resize to 390, files [hidden=false, is-drawer, top 219, h 625] and chat [hidden=false, is-drawer, top 219, h 625] are both open. Screenshot: /home/neco9tian/yj-studio-mockup/shots/review-robust-390-resized-both-open.png",
+        "fix": "When onMobileChange enters mobile, keep only the open window with the highest zIndex and close the rest (or minimise them).",
+        "lens": "robust"
+      },
+      {
+        "severity": "nit",
+        "where": "src/overlay/core/launcher.js:73-87 (peek) / chat/chat.js:34",
+        "problem": "The short preview (peek) belongs to the shared launcher toast. When the chat module is unmounted, it is not taken down. Turning chat off while a peek is showing leaves the preview on screen for up to 4.2 s, positioned against the old dock, and clicking it calls open() on a window that has already been destroyed. This conflicts with 'no trace left after turning it off'.",
+        "evidence": "emit chat:message → .yj-peek is-on, then immediately features.set('chat', false): .yj-peek is still 'yj-peek yj-glass is-on', content '王小王peek test'. Screenshot: /home/neco9tian/yj-studio-mockup/shots/review-robust-peek-after-chat-off.png (the 小王 peek test bubble is still on the right)",
+        "fix": "Have item.remove() (or chat's unmount) call hidePeek() and clear toast.onclick at the same time.",
+        "lens": "robust"
+      },
+      {
+        "severity": "nit",
+        "where": "src/overlay/cursors/cursors.js (cursors Map), src/overlay/eyes/eyes.js (eyes Map)",
+        "problem": "Neither module listens for peer:leave. A departed person's cursor and eye elements are only marked is-gone and stay in the Map and the DOM for good, unlike presence, which prunes bubbles. The demo has no leaves, so nothing builds up. In the real implementation, people who reconnect repeatedly or receive a new id will pile up.",
+        "evidence": "grep 'leave' cursors.js eyes.js: no matches. In the 6-loop test (speed=8) the cur/eyes counts stayed at 3/2, with no build-up, because the demo has no leave events.",
+        "fix": "Add d.on('peer:leave', ({id}) => { remove the element; delete from the Map }), and also remove the frame entries whose id is no longer in store.peers.",
+        "lens": "robust"
+      }
+    ],
+    "fix": null
+  },
+  "workflowProgress": [
+    {
+      "type": "workflow_phase",
+      "index": 1,
+      "title": "Build"
+    },
+    {
+      "type": "workflow_phase",
+      "index": 2,
+      "title": "Review"
+    },
+    {
+      "type": "workflow_phase",
+      "index": 3,
+      "title": "Fix"
+    },
+    {
+      "type": "workflow_agent",
+      "index": 1,
+      "label": "build-mockup",
+      "phaseIndex": 1,
+      "phaseTitle": "Build",
+      "agentId": "a346ea367ebd99593",
+      "model": "claude-opus-5-5",
+      "state": "done",
+      "startedAt": 1796322814796,
+      "queuedAt": 1796322814792,
+      "attempt": 1,
+      "lastToolName": "SubagentHandback",
+      "lastToolSummary": "The mockup is finished and builds cleanly (`npx vite build`…",
+      "promptPreview": "# 任务背景\nyj-studio 是 visuhive.com/yj-studio 下的一个受限仪表盘，里面以 /yj-studio/opencode/ 提供 OpenCode 2.4.4 的网页版。几个彼此信任的人共用同一个账号。\n我们要往 OpenCode 的网页里「注入」一层自己的界面（以后真实现时：一个 <script> 往 <html> 下挂一个 Shadow DOM 容器，不碰 OpenCode 自己的 DOM）。\n这次**只做视觉和交互设计的演示页（mockup）**，给用户审 UI。不连任何后端，所有数据是假的，几个假用户按固定时间线循环动作。\n\n# 目录和技术\n- 项目目录：/home/neco9tian/yj-studio-mockup（不在 git 仓库里）。用 Vite（用户点名要 Vite）：在该目录 npm init、npm i -D vite（装在这个目录的 …",
+      "promptFramed": true,
+      "lastProgressAt": 1796325250950,
+      "tokens": 332276,
+      "toolCalls": 85,
+      "durationMs": 2436153,
+      "resultPreview": "The mockup is finished and builds cleanly (`npx vite build` exits 0). I ran it on a temporary server at 127.0.0.1:20004 (a port-gate port) and checked it in headless Chrome over the DevTools protocol. Across all 10 checks the browser console showed no errors and no warnings. The server and Chrome are both stopped by PID and the temporary profiles are deleted, so nothing is running now and there is…"
+    },
+    {
+      "type": "workflow_agent",
+      "index": 2,
+      "label": "review:visual",
+      "phaseIndex": 2,
+      "phaseTitle": "Review",
+      "agentId": "a4469ddb5c19a2e4e",
+      "model": "claude-opus-5-5",
+      "state": "done",
+      "startedAt": 1796325250975,
+      "queuedAt": 1796325250953,
+      "attempt": 1,
+      "lastToolName": "StructuredOutput",
+      "promptPreview": "# 任务背景\nyj-studio 是 visuhive.com/yj-studio 下的一个受限仪表盘，里面以 /yj-studio/opencode/ 提供 OpenCode 2.4.4 的网页版。几个彼此信任的人共用同一个账号。\n我们要往 OpenCode 的网页里「注入」一层自己的界面（以后真实现时：一个 <script> 往 <html> 下挂一个 Shadow DOM 容器，不碰 OpenCode 自己的 DOM）。\n这次**只做视觉和交互设计的演示页（mockup）**，给用户审 UI。不连任何后端，所有数据是假的，几个假用户按固定时间线循环动作。\n\n# 目录和技术\n- 项目目录：/home/neco9tian/yj-studio-mockup（不在 git 仓库里）。用 Vite（用户点名要 Vite）：在该目录 npm init、npm i -D vite（装在这个目录的 …",
+      "promptFramed": true,
+      "lastProgressAt": 1796325353231,
+      "tokens": 147678,
+      "toolCalls": 24,
+      "durationMs": 102256,
+      "resultPreview": "{\"issues\":[{\"severity\":\"must-fix\",\"where\":\"Chat window at a 1280-wide viewport\",\"problem\":\"The floating chat window covers OpenCode's send button and the right part of the input box. The spec forbids this.\",\"evidence\":\"shots/panels-4-1280-minimized.png: the chat window spans about x 876-1216, y 348-770. The input's send button sits at about (1150,760) and is hidden, with only a sliver showing at t…"
+    },
+    {
+      "type": "workflow_agent",
+      "index": 3,
+      "label": "review:spec",
+      "phaseIndex": 2,
+      "phaseTitle": "Review",
+      "agentId": "a857c4ac12c2d17ef",
+      "model": "claude-opus-5-5",
+      "state": "done",
+      "startedAt": 1796325250975,
+      "queuedAt": 1796325250953,
+      "attempt": 1,
+      "lastToolName": "StructuredOutput",
+      "promptPreview": "# 任务背景\nyj-studio 是 visuhive.com/yj-studio 下的一个受限仪表盘，里面以 /yj-studio/opencode/ 提供 OpenCode 2.4.4 的网页版。几个彼此信任的人共用同一个账号。\n我们要往 OpenCode 的网页里「注入」一层自己的界面（以后真实现时：一个 <script> 往 <html> 下挂一个 Shadow DOM 容器，不碰 OpenCode 自己的 DOM）。\n这次**只做视觉和交互设计的演示页（mockup）**，给用户审 UI。不连任何后端，所有数据是假的，几个假用户按固定时间线循环动作。\n\n# 目录和技术\n- 项目目录：/home/neco9tian/yj-studio-mockup（不在 git 仓库里）。用 Vite（用户点名要 Vite）：在该目录 npm init、npm i -D vite（装在这个目录的 …",
+      "promptFramed": true,
+      "lastProgressAt": 1796325922084,
+      "tokens": 208624,
+      "toolCalls": 50,
+      "durationMs": 670089,
+      "resultPreview": "{\"issues\":[{\"severity\":\"should-fix\",\"where\":\"src/overlay/presence/presence.js (session bubbles: tx = r.right - 8 - BUBBLE - i*(BUBBLE*0.7), z-index 10-i) and header avatar stack (stackHtml in ui/avatar.js)\",\"problem\":\"When two people are on the same session, the stacked bubbles and title-bar avatars cover about half of the lower avatar's initial. In the session list, 小李's「李」shows only its left hal…"
+    },
+    {
+      "type": "workflow_agent",
+      "index": 4,
+      "label": "review:robust",
+      "phaseIndex": 2,
+      "phaseTitle": "Review",
+      "agentId": "adcdaec6cfff93470",
+      "model": "claude-opus-5-5",
+      "state": "done",
+      "startedAt": 1796325250975,
+      "queuedAt": 1796325250954,
+      "attempt": 1,
+      "lastToolName": "StructuredOutput",
+      "promptPreview": "# 任务背景\nyj-studio 是 visuhive.com/yj-studio 下的一个受限仪表盘，里面以 /yj-studio/opencode/ 提供 OpenCode 2.4.4 的网页版。几个彼此信任的人共用同一个账号。\n我们要往 OpenCode 的网页里「注入」一层自己的界面（以后真实现时：一个 <script> 往 <html> 下挂一个 Shadow DOM 容器，不碰 OpenCode 自己的 DOM）。\n这次**只做视觉和交互设计的演示页（mockup）**，给用户审 UI。不连任何后端，所有数据是假的，几个假用户按固定时间线循环动作。\n\n# 目录和技术\n- 项目目录：/home/neco9tian/yj-studio-mockup（不在 git 仓库里）。用 Vite（用户点名要 Vite）：在该目录 npm init、npm i -D vite（装在这个目录的 …",
+      "promptFramed": true,
+      "lastProgressAt": 1796325826276,
+      "tokens": 196090,
+      "toolCalls": 32,
+      "durationMs": 574279,
+      "resultPreview": "{\"issues\":[{\"severity\":\"must-fix\",\"where\":\"src/overlay/presence/presence.js:63 (renderPop, 在线名单弹层)\",\"problem\":\"The session id that arrives from outside (peer:location.loc.sessionId) is placed into the data-go=\\\"...\\\" attribute of the innerHTML template with no escaping at all. A crafted sessionId closes the attribute and injects tags, so script runs inside the visuhive.com page. That is the XSS th…"
+    },
+    {
+      "type": "workflow_agent",
+      "index": 5,
+      "label": "fix-mockup",
+      "phaseIndex": 3,
+      "phaseTitle": "Fix",
+      "agentId": "a99431ad304efa0fe",
+      "model": "claude-opus-5-5",
+      "state": "error",
+      "startedAt": 1796325922089,
+      "queuedAt": 1796325922086,
+      "attempt": 1,
+      "lastToolName": "Bash",
+      "lastToolSummary": "cd /home/neco9tian/yj-studio-mockup && cat src/overlay/core…",
+      "promptPreview": "# 任务背景\nyj-studio 是 visuhive.com/yj-studio 下的一个受限仪表盘，里面以 /yj-studio/opencode/ 提供 OpenCode 2.4.4 的网页版。几个彼此信任的人共用同一个账号。\n我们要往 OpenCode 的网页里「注入」一层自己的界面（以后真实现时：一个 <script> 往 <html> 下挂一个 Shadow DOM 容器，不碰 OpenCode 自己的 DOM）。\n这次**只做视觉和交互设计的演示页（mockup）**，给用户审 UI。不连任何后端，所有数据是假的，几个假用户按固定时间线循环动作。\n\n# 目录和技术\n- 项目目录：/home/neco9tian/yj-studio-mockup（不在 git 仓库里）。用 Vite（用户点名要 Vite）：在该目录 npm init、npm i -D vite（装在这个目录的 …",
+      "promptFramed": true,
+      "lastProgressAt": 1796325930699,
+      "error": "You've hit your 5-hour limit · resets 5:40am (Asia/Tokyo) · out of usage credits",
+      "tokens": 136301,
+      "toolCalls": 5,
+      "durationMs": 8609
+    }
+  ],
+  "totalTokens": 1020969,
+  "totalToolCalls": 196
+}

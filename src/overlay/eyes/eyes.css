@@ -1,0 +1,25 @@
+.yj-eye { position: absolute; left: 0; top: 0; padding: 0; border: 0; background: none; cursor: pointer; pointer-events: auto !important; will-change: transform; transition: opacity 0.2s; }
+.yj-eye.is-gone { opacity: 0; pointer-events: none !important; }
+.yj-eye-pill { position: relative; display: flex; align-items: center; gap: 4px; height: 22px; padding: 0 7px 0 6px; border-radius: 11px; background: var(--c); color: var(--ci); font-size: 12px; font-weight: 600; white-space: nowrap; box-shadow: 0 0 0 2px var(--yj-ring), 0 2px 8px -2px #00000040; transition: transform 0.15s; }
+.yj-eye:hover .yj-eye-pill { transform: scale(1.06); }
+.yj-eye-ic { width: 14px; height: 14px; stroke-width: 1.6; }
+.yj-eye-arrow { display: grid; width: 0; overflow: hidden; transition: width 0.18s; }
+.yj-eye-arrow .yj-icon { width: 13px; height: 13px; stroke-width: 2; }
+.yj-eye[data-state='up'] .yj-eye-arrow, .yj-eye[data-state='down'] .yj-eye-arrow { width: 13px; }
+/* 视口里的那种：左边拖一条淡淡的「读到这儿」的线 */
+.yj-eye-line { position: absolute; right: calc(100% + 4px); top: 50%; width: 64px; height: 2px; margin-top: -1px; border-radius: 1px; background: linear-gradient(to left, var(--c), transparent); opacity: 0; transition: opacity 0.25s; }
+.yj-eye[data-state='in'] .yj-eye-line { opacity: 0.55; }
+/* 贴边的那种：半透明一点、带边缘感 */
+.yj-eye[data-state='up'] .yj-eye-pill, .yj-eye[data-state='down'] .yj-eye-pill { box-shadow: 0 0 0 2px var(--yj-ring), 0 4px 12px -2px #00000055; }
+:host([data-mobile]) .yj-eye-name { display: none; }
+.yj-eye-init { display: none; }
+:host([data-mobile]) .yj-eye-init { display: inline; }
+.yj-eye-pill::before { content: ''; position: absolute; inset: -2px; border-radius: 13px; border: 2px solid var(--c); opacity: 0; pointer-events: none; }
+.yj-eye.is-pointing .yj-eye-pill { transform: scale(1.12); }
+.yj-eye.is-pointing .yj-eye-pill::before { animation: yj-eye-pulse 0.9s ease-out infinite; }
+@keyframes yj-eye-pulse {
+  0% { opacity: 0.85; transform: scale(1); }
+  100% { opacity: 0; transform: scale(1.45, 1.9); }
+}
+.yj-eye.is-compact .yj-eye-name { display: none; }
+.yj-eye.is-compact .yj-eye-init { display: inline; }

@@ -1,0 +1,25 @@
+/* 启动器只放文件、聊天两个入口，按钮做大（44px，比 OpenCode 30px 的发送按钮大一圈），一眼能找到 */
+.yj-dock { position: absolute; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 5px; border-radius: 16px; }
+.yj-dock[hidden] { display: none; }
+.yj-dock.is-row { flex-direction: row; }
+.yj-dock-btn { position: relative; min-width: 44px; min-height: 44px; padding: 0; border: 0; border-radius: 12px; background: transparent; color: var(--yj-text-base); display: grid; place-items: center; cursor: pointer; }
+.yj-dock-btn > .yj-icon { width: 23px; height: 23px; stroke-width: 1.5; grid-area: 1 / 1; }
+.yj-dock-content { grid-area: 1 / 1; display: grid; place-items: center; }
+.yj-dock-content:empty { display: none; }
+.yj-dock-btn:hover { background: var(--yj-hover); color: var(--yj-text); }
+.yj-dock-btn.is-active { background: var(--yj-active); color: var(--yj-text); }
+.yj-dock-btn.has-sep { margin-top: 5px; }
+.yj-dock-btn.has-sep::before { content: ''; position: absolute; top: -4px; left: 8px; right: 8px; height: 1px; background: var(--yj-border); }
+.yj-dock.is-row .yj-dock-btn.has-sep { margin: 0 0 0 5px; }
+.yj-dock.is-row .yj-dock-btn.has-sep::before { top: 8px; bottom: 8px; left: -4px; right: auto; width: 1px; height: auto; }
+/* 未读数：醒目的红底白字，明暗主题都一样 */
+.yj-badge { position: absolute; top: 0; right: -2px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: #D92D20; color: #fff; font-size: 11px; font-weight: 700; line-height: 18px; text-align: center; box-shadow: 0 0 0 2px var(--yj-surface-solid); }
+.yj-badge[hidden] { display: none; }
+.yj-dock-slot { position: absolute; left: -2px; bottom: 0; display: flex; }
+.yj-dock-slot:empty { display: none; }
+
+.yj-peek { position: absolute; left: 0; top: 0; width: max-content; display: flex; gap: 10px; align-items: flex-start; max-width: 280px; padding: 10px 12px; cursor: pointer; opacity: 0; transform: translateY(6px) scale(0.98); transition: opacity 0.18s, transform 0.18s; pointer-events: none !important; }
+.yj-peek.is-on { opacity: 1; transform: none; pointer-events: auto !important; }
+.yj-peek-name { font-size: 12px; font-weight: 600; }
+.yj-peek-text { color: var(--yj-text-base); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.yj-peek-where { font-weight: 440; color: var(--yj-text-weak); }

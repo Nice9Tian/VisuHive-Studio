@@ -1,0 +1,117 @@
+/* 注入层的基础样式：设计变量（和 OpenCode 同一套中性灰，换了命名空间）、共用部件。 */
+:host {
+  --yj-font: 'Inter', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif;
+  --yj-mono: 'OpenMono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace;
+  --yj-surface: rgba(243, 242, 247, 0.9);
+  --yj-surface-solid: #ffffff;
+  --yj-surface-sunken: #f3f2f7;
+  --yj-hover: rgba(27, 26, 33, 0.055);
+  --yj-active: rgba(14, 122, 133, 0.13);
+  --yj-text: #1b1a21;
+  --yj-text-base: #5d5b68;
+  --yj-text-weak: #848292;
+  --yj-text-weaker: #b2b0be;
+  --yj-border: #d3d1db;
+  --yj-border-weaker: #e6e5eb;
+  --yj-border-strong: #c2c0cd;
+  --yj-scroll-thumb: #d3d1db;
+  --yj-scroll-thumb-hover: #5d5b68;
+  --yj-ring: #ffffff;
+  --yj-danger: #ca2d17;
+  --yj-scrim: #00000026;
+  --yj-radius: 10px;
+  --yj-radius-md: 6px;
+  --yj-shadow: 0 0 0 1px #00000012, 0 24px 56px -12px #00000024, 0 8px 18px -6px #0000001a, 0 1px 3px #00000012;
+  --yj-shadow-sm: 0 0 0 1px #00000014, 0 4px 12px -4px #0000001f, 0 1px 2px #00000014;
+  --yj-glass: saturate(1.4) blur(14px);
+  color-scheme: light;
+}
+:host([data-scheme='dark']) {
+  --yj-surface: rgba(27, 26, 33, 0.9);
+  --yj-surface-solid: #1b1a21;
+  --yj-surface-sunken: #111016;
+  --yj-hover: rgba(242, 241, 246, 0.075);
+  --yj-active: rgba(0, 219, 219, 0.16);
+  --yj-text: #f2f1f6;
+  --yj-text-base: #a6a4b2;
+  --yj-text-weak: #72707d;
+  --yj-text-weaker: #545260;
+  --yj-border: #2a2932;
+  --yj-border-weaker: #23222a;
+  --yj-border-strong: #3a3944;
+  --yj-scroll-thumb: #3a3944;
+  --yj-scroll-thumb-hover: #a6a4b2;
+  --yj-ring: #1b1a21;
+  --yj-danger: #fc7a62;
+  --yj-scrim: #00000066;
+  --yj-shadow: 0 0 0 1px #ffffff17, 0 24px 56px -12px #000000a0, 0 8px 18px -6px #00000080, 0 1px 3px #00000066;
+  --yj-shadow-sm: 0 0 0 1px #ffffff17, 0 4px 12px -4px #00000080, 0 1px 2px #00000066;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: var(--yj-scroll-thumb) transparent; }
+*::-webkit-scrollbar { width: 8px; height: 8px; }
+*::-webkit-scrollbar-track { background: transparent; }
+*::-webkit-scrollbar-thumb { background: var(--yj-scroll-thumb); border: 1px solid transparent; background-clip: padding-box; border-radius: 999px; }
+*::-webkit-scrollbar-thumb:hover { background: var(--yj-scroll-thumb-hover); border: 1px solid transparent; background-clip: padding-box; }
+.yj-root { position: fixed; inset: 0; font: 440 13px/1.5 var(--yj-font); color: var(--yj-text); -webkit-font-smoothing: antialiased; }
+.yj-layer { position: absolute; inset: 0; pointer-events: none; }
+/* 层的先后：在场 < 小眼睛 < 光标 < 悬浮窗 < 启动器 < 提示 < 对话框 */
+.yj-layer-presence { z-index: 1; } .yj-layer-eyes { z-index: 2; } .yj-layer-cursors { z-index: 3; } .yj-layer-windows { z-index: 4; }
+.yj-layer-dock { z-index: 5; } .yj-layer-toast { z-index: 6; } .yj-layer-modal { z-index: 7; }
+.yj-layer > * { pointer-events: auto; }
+.yj-layer-presence > *, .yj-layer-eyes > *, .yj-layer-cursors > * { pointer-events: none; }
+button { font: inherit; color: inherit; }
+
+/* 用户颜色：元素上挂 --c-l/--c-d（见 palette.colorStyle），这里按主题选一份 */
+.u { --c: var(--c-l); --ci: var(--ci-l); }
+:host([data-scheme='dark']) .u { --c: var(--c-d); --ci: var(--ci-d); }
+
+/* 头像：彩色圆 + 首字。颜色会重复，所以首字一直在 */
+.yj-av {
+  --s: 20px;
+  width: var(--s); height: var(--s); flex: none;
+  border-radius: 50%;
+  display: inline-grid; place-items: center;
+  background: var(--c); color: var(--ci);
+  font-size: calc(var(--s) * 0.52); font-weight: 650; line-height: 1;
+  box-shadow: 0 0 0 2px var(--yj-ring);
+  user-select: none;
+}
+.yj-stack { display: inline-flex; align-items: center; }
+/* 只叠 18%：压住的是圆边，首字（在圆心、占中间一半宽）完整露出来；外圈 2px 描边把相邻两个分开 */
+.yj-stack > .yj-av + .yj-av { margin-left: calc(var(--s, 20px) * -0.18); }
+.yj-more { font-size: 11px; color: var(--yj-text-base); margin-left: 4px; }
+
+.yj-icon { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.35; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+
+.yj-btn {
+  height: 28px; padding: 0 10px; border: 0; border-radius: var(--yj-radius-md);
+  display: inline-flex; align-items: center; gap: 6px;
+  background: transparent; color: var(--yj-text-base); cursor: pointer; white-space: nowrap;
+}
+.yj-btn:hover { background: var(--yj-hover); color: var(--yj-text); }
+.yj-btn.is-primary { background: var(--yj-text); color: var(--yj-surface-solid); font-weight: 530; }
+.yj-btn.is-primary:hover { opacity: 0.88; }
+.yj-btn.is-quiet { height: 24px; padding: 0 6px; }
+.yj-ibtn { width: 26px; height: 26px; padding: 0; justify-content: center; }
+
+.yj-tip {
+  position: fixed; z-index: 10; pointer-events: none;
+  padding: 4px 8px; border-radius: 6px; white-space: nowrap;
+  background: var(--yj-text); color: var(--yj-surface-solid); font-size: 12px;
+  box-shadow: var(--yj-shadow-sm);
+  opacity: 0; transform: translateY(2px); transition: opacity 0.12s, transform 0.12s;
+}
+.yj-tip.is-on { opacity: 1; transform: none; }
+.yj-layer > .yj-tip { pointer-events: none; }
+
+/* 加上去的一层：毛玻璃底 + 统一的阴影，和 OpenCode 的实底区分开 */
+.yj-glass { background: var(--yj-surface); -webkit-backdrop-filter: var(--yj-glass); backdrop-filter: var(--yj-glass); box-shadow: var(--yj-shadow); border-radius: var(--yj-radius); }
+
+input.yj-input {
+  height: 32px; width: 100%; padding: 0 10px; border-radius: var(--yj-radius-md);
+  border: 0; outline: 0; background: var(--yj-surface-solid); color: var(--yj-text); font: inherit;
+  box-shadow: 0 0 0 1px var(--yj-border-strong);
+}
+input.yj-input:focus { box-shadow: 0 0 0 1px var(--yj-text-base), 0 0 0 3px var(--yj-active); }

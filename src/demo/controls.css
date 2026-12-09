@@ -1,0 +1,33 @@
+/* 故意做得和设计不一样（深色、等宽标签、虚线框），一眼看出不是要审的东西 */
+:host { all: initial; position: fixed; left: var(--shell-left-w, 248px); bottom: 0; z-index: 2147483600; display: block; }
+@media (max-width: 760px) { :host { left: 48px; } }
+@media (max-width: 640px) { :host { left: 48px; top: 54px; bottom: auto; } .panel.collapsed { opacity: 0.9; } }
+.panel { margin: 0 0 12px 12px; width: 300px; padding: 10px 12px 10px; border-radius: 10px; background: #1d1f24f2; color: #e8e8e8; border: 1px dashed #ffffff4d; font: 12px/1.45 ui-sans-serif, system-ui, 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif; box-shadow: 0 8px 24px #0006; }
+.panel.collapsed { width: auto; padding: 0; background: none; border: 0; box-shadow: none; }
+.pill { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px 0 6px; border-radius: 14px; border: 1px dashed #ffffff4d; background: #1d1f24e6; color: #e8e8e8; font: inherit; cursor: pointer; }
+.tag { font: 600 9.5px ui-monospace, monospace; letter-spacing: 0.06em; padding: 1px 5px; border-radius: 4px; background: #f2c94c; color: #1d1f24; }
+.head { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
+.head b { font-weight: 650; }
+.not { color: #ffffff80; }
+.x { margin-left: auto; background: none; border: 0; color: #ffffffa0; cursor: pointer; font-size: 14px; }
+.row { display: flex; align-items: center; gap: 6px; margin: 6px 0; }
+.row.top { align-items: flex-start; }
+.row > label { width: 58px; flex: none; color: #ffffff8c; }
+.b { height: 24px; padding: 0 8px; border-radius: 6px; border: 1px solid #ffffff2e; background: #ffffff0f; color: inherit; font: inherit; cursor: pointer; }
+.b:hover { background: #ffffff1f; }
+.time { margin-left: auto; font: 11.5px ui-monospace, monospace; color: #ffffffb0; }
+.bar { height: 3px; border-radius: 2px; background: #ffffff1f; overflow: hidden; margin: 2px 0 8px 64px; }
+.bar i { display: block; height: 100%; background: #f2c94c; }
+.seg { display: inline-flex; border: 1px solid #ffffff2e; border-radius: 6px; overflow: hidden; }
+.seg button { height: 22px; padding: 0 8px; border: 0; background: none; color: #ffffffb0; font: inherit; cursor: pointer; }
+.seg button + button { border-left: 1px solid #ffffff2e; }
+.seg button.on { background: #ffffff2a; color: #fff; }
+.unit { color: #ffffff80; }
+.toggles { display: flex; flex-direction: column; gap: 2px; }
+.tg { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.tg input { margin: 0; accent-color: #f2c94c; }
+.me { color: #ffffff8c; }
+.foot { margin-top: 8px; color: #ffffff66; font-size: 11px; }
+@media (max-width: 640px) {
+  .panel { margin: 0 0 0 8px; width: calc(100vw - 16px); max-width: 320px; }
+}
