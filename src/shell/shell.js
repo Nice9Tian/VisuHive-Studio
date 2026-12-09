@@ -122,6 +122,7 @@ const readStoredNav = () => {
 export function mountShell(root, { config = null, initialTool = 'opencode', initialNav = null, onToggleTheme } = {}) {
   const startTool = VALID_TOOLS.includes(initialTool) ? initialTool : 'opencode'
   const startNav = VALID_NAVS.includes(initialNav) ? initialNav : readStoredNav() || 'flat'
+  const isLiveMode = config?.mock === false
   const promptcutBase = normalizeSameOriginPath(config?.promptcutBase, PROMPTCUT_EMBED.basePath, {
     trailingSlash: true,
   })
@@ -135,7 +136,7 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
       <div class="yj-bar-brand">
         <div class="yj-brand" title="yj-studio 工作区">YJ</div>
         <span class="yj-brand-title">yj-studio</span>
-        <span class="yj-brand-proj">${esc(project.name)}</span>
+        <span class="yj-brand-proj" data-brand-proj>${esc(isLiveMode ? 'OpenCode' : project.name)}</span>
         <button type="button" class="yj-tool-btn" data-nav-cycle title="收起 / 展开侧边栏" aria-label="切换侧边栏模式">
           <span data-nav-icon>${svg(startNav === 'flat' ? 'collapse' : 'expand')}</span>
         </button>
@@ -375,6 +376,7 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
   </div>`
 
   const shellEl = root.querySelector('.yj-shell')
+  const brandProjEl = root.querySelector('[data-brand-proj]')
   const globalHeader = root.querySelector('[data-shell-header]')
   const globalHeaderActions = root.querySelector('[data-shell-header-actions]')
   const navCycleBtn = root.querySelector('[data-nav-cycle]')
@@ -467,8 +469,38 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
   }
   let untitledDraftSeq = 1
 
+  let liveSessionsEnabled = isLiveMode
+  let liveSessions = []
+  let liveActiveSessionId = null
+  let liveSessionsLoading = isLiveMode
+  let liveSessionsError = null
+  let liveProjectLabel = ''
+  let openCodeHandlers = {
+    onSelectSession: null,
+    onNewSession: null,
+    onReload: null,
+  }
+
+  const activeSessions = () => (liveSessionsEnabled ? liveSessions : sessions)
+  const formatSessionMeta = (s) => {
+    if (!s) return ''
+    const count =
+      typeof s.messageCount === 'number'
+        ? s.messageCount
+        : Array.isArray(s.messages)
+          ? s.messages.length
+          : null
+    const parts = []
+    if (count != null) parts.push(`${count} 条消息`)
+    if (s.updated) parts.push(s.updated)
+    return parts.join(' · ')
+  }
+
   const currentScheme = () => (document.documentElement.dataset.colorScheme === 'dark' ? 'dark' : 'light')
-  const currentSessionId = () => (location.hash.match(/^#\/session\/(\w+)/) || [])[1] || sessions[0]?.id || 'A'
+  const currentSessionId = () => {
+    if (liveSessionsEnabled) return liveActiveSessionId || liveSessions[0]?.id || null
+    return (location.hash.match(/^#\/session\/(\w+)/) || [])[1] || sessions[0]?.id || 'A'
+  }
   const currentLeftInset = () => {
     if (isMobile()) return 0
     if (navMode === 'flat') return 8 + leftPanelW
@@ -549,11 +581,26 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
   }
 
   function syncOpenCodeBar() {
+    const list = activeSessions()
     const sid = currentSessionId()
-    const s = sessions.find((x) => x.id === sid) || sessions[0]
-    if (!s) return
-    ocBarTitle.textContent = s.title
-    ocBarMeta.textContent = `${s.messages.length} 条消息 · ${s.updated}`
+    const s = list.find((x) => x.id === sid) || list[0]
+    if (s) {
+      ocBarTitle.textContent = s.title
+      ocBarMeta.textContent = formatSessionMeta(s)
+      return
+    }
+    if (liveSessionsEnabled) {
+      if (liveSessionsError) {
+        ocBarTitle.textContent = 'OpenCode 未连接'
+        ocBarMeta.textContent = ''
+      } else if (liveSessionsLoading) {
+        ocBarTitle.textContent = '正在加载会话…'
+        ocBarMeta.textContent = ''
+      } else {
+        ocBarTitle.textContent = '暂无会话'
+        ocBarMeta.textContent = ''
+      }
+    }
   }
 
   const TAB_LABELS = { opencode: '会话', promptcut: '剪辑', canvas: '画布', files: '文件' }
@@ -568,7 +615,10 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
     let title = ''
     if (activeTool === 'promptcut') title = pcState.projectName || '产品介绍'
     else if (activeTool === 'canvas') title = (canvases.find((x) => x.id === activeCanvasId) || canvases[0]).name
-    else title = (sessions.find((x) => x.id === currentSessionId()) || sessions[0])?.title || '会话'
+    else {
+      const list = activeSessions()
+      title = (list.find((x) => x.id === currentSessionId()) || list[0])?.title || '会话'
+    }
     if (mobDetailTitle) mobDetailTitle.textContent = title
 
     const totalTxt = `${presenceSummary.total || 1}人在线`
@@ -628,14 +678,10 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
             .join('')}
         </div>`
     } else {
+      const list = activeSessions()
       const sid = currentSessionId()
-      mobileListView.innerHTML = `
-        <div class="yj-mob-list-head">
-          <span class="yj-mob-list-heading">AI 会话</span>
-          <button type="button" class="yj-mob-list-create" data-new-session>${svg('plus')}<span>新建会话</span></button>
-        </div>
-        <div class="yj-mob-card-list">
-          ${sessions
+      const rowsHtml = list.length
+        ? list
             .map((s) => {
               const peers = overlayCtx?.store?.inSession?.(s.id) || []
               const avs = peers.length
@@ -644,19 +690,35 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
                     .map((p) => `<span class="yj-mob-av" style="${colorStyle(p.colorIdx)}" title="${esc(p.name)}">${esc(initialOf(p.name))}</span>`)
                     .join('')}</span>`
                 : ''
-              return `<a class="yj-mob-row${s.id === sid ? ' is-active' : ''}" href="#/session/${s.id}" data-oc-session-item="${s.id}">
+              const sub = formatSessionMeta(s) || 'OpenCode 会话'
+              const inner = `
                 <span class="yj-mob-row-ic">${svg('opencode')}</span>
                 <span class="yj-mob-row-body">
                   <span class="yj-mob-row-title">${esc(s.title)}</span>
-                  <span class="yj-mob-row-sub">${s.messages.length} 条消息 · ${esc(s.updated)}</span>
+                  <span class="yj-mob-row-sub">${esc(sub)}</span>
                 </span>
                 <span class="yj-mob-row-right">
                   ${avs}
                   ${svg('chevRight', 'yj-rail-ic yj-mob-chev')}
-                </span>
-              </a>`
+                </span>`
+              if (liveSessionsEnabled) {
+                return `<button type="button" class="yj-mob-row${s.id === sid ? ' is-active' : ''}" data-oc-session-item="${esc(s.id)}">${inner}</button>`
+              }
+              return `<a class="yj-mob-row${s.id === sid ? ' is-active' : ''}" href="#/session/${esc(s.id)}" data-oc-session-item="${esc(s.id)}">${inner}</a>`
             })
-            .join('')}
+            .join('')
+        : `<div class="yj-mob-empty"><span>${esc(liveSessionsError ? 'OpenCode 服务未连接' : liveSessionsLoading ? '正在加载会话…' : '暂无会话')}</span>${
+            liveSessionsError && openCodeHandlers.onReload
+              ? '<button type="button" class="yj-mob-retry-btn" data-oc-reload>重试</button>'
+              : ''
+          }</div>`
+      mobileListView.innerHTML = `
+        <div class="yj-mob-list-head">
+          <span class="yj-mob-list-heading">AI 会话</span>
+          <button type="button" class="yj-mob-list-create" data-new-session>${svg('plus')}<span>新建会话</span></button>
+        </div>
+        <div class="yj-mob-card-list">
+          ${rowsHtml}
         </div>`
     }
   }
@@ -756,12 +818,27 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
   }
 
   function renderSessionItemsHtml() {
+    const list = activeSessions()
     const sid = currentSessionId()
     const isOc = activeTool === 'opencode'
-    return sessions
+    if (liveSessionsEnabled && !list.length) {
+      const msg = liveSessionsError ? 'OpenCode 未连接' : liveSessionsLoading ? '正在加载会话…' : '暂无会话'
+      const retry =
+        liveSessionsError && openCodeHandlers.onReload
+          ? '<button type="button" class="yj-sb-retry-btn" data-oc-reload>重试</button>'
+          : ''
+      return `<div class="yj-sb-empty" data-oc-empty><span>${esc(msg)}</span>${retry}</div>`
+    }
+    return list
       .map((s) => {
         const active = isOc && s.id === sid
-        return `<a class="yj-sb-item${active ? ' is-active' : ''}" href="#/session/${s.id}" data-oc-session-item="${s.id}" title="${esc(s.title)}">
+        if (liveSessionsEnabled) {
+          return `<button type="button" class="yj-sb-item${active ? ' is-active' : ''}" data-oc-session-item="${esc(s.id)}" title="${esc(s.title)}">
+            ${svg('opencode')}
+            <span class="yj-sb-item-title">${esc(s.title)}</span>
+          </button>`
+        }
+        return `<a class="yj-sb-item${active ? ' is-active' : ''}" href="#/session/${esc(s.id)}" data-oc-session-item="${esc(s.id)}" title="${esc(s.title)}">
           ${svg('opencode')}
           <span class="yj-sb-item-title">${esc(s.title)}</span>
         </a>`
@@ -795,7 +872,8 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
       drawerListEl.innerHTML = renderCanvasItemsHtml()
       drawerFootEl.innerHTML = `<button type="button" class="yj-drawer-create" data-create-canvas>${svg('plus', 'oc-i')}<span>新建画布</span></button>`
     } else {
-      drawerTitleEl.textContent = `会话 · ${project.name}`
+      const label = liveSessionsEnabled ? liveProjectLabel || 'OpenCode' : project.name
+      drawerTitleEl.textContent = `会话 · ${label}`
       drawerListEl.innerHTML = renderSessionItemsHtml()
       drawerFootEl.innerHTML = `<button type="button" class="yj-drawer-create" data-new-session>${svg('plus', 'oc-i')}<span>新建会话</span></button>`
     }
@@ -826,7 +904,7 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
           <div class="yj-canvas-node">
             <span class="yj-canvas-node-k">OpenCode</span>
             <span class="yj-canvas-node-v">多会话 AI 编排与 MCP 操控</span>
-            <span class="yj-canvas-node-st is-live">● ${sessions.length} 个会话</span>
+            <span class="yj-canvas-node-st is-live">● ${activeSessions().length} 个会话</span>
           </div>
           <div class="yj-canvas-node">
             <span class="yj-canvas-node-k">PromptCut</span>
@@ -1007,11 +1085,15 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
       const label = d.label || d.clipId || '片段'
       mobileViewState.opencode = 'detail'
       setTool('opencode')
-      try {
-        const dt = new DataTransfer()
-        dt.setData('text/plain', `file:clip/${label}`)
-        document.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }))
-      } catch {}
+      if (overlayCtx?.adapter?.referenceFile) {
+        overlayCtx.adapter.referenceFile(`clip/${label}`)
+      } else {
+        try {
+          const dt = new DataTransfer()
+          dt.setData('text/plain', `file:clip/${label}`)
+          document.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }))
+        } catch {}
+      }
     } else if (d.type === 'promptcut:state') {
       markPromptCutReady()
       if (Array.isArray(d.sections) && d.sections.length) {
@@ -1226,14 +1308,29 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
     }
     const sess = e.target.closest('[data-oc-session-item]')
     if (sess) {
+      const sid = sess.dataset.ocSessionItem
       mobileViewState.opencode = 'detail'
       setTool('opencode')
+      if (liveSessionsEnabled && openCodeHandlers.onSelectSession) {
+        e.preventDefault()
+        liveActiveSessionId = sid
+        openCodeHandlers.onSelectSession(sid)
+        renderSidebarLists()
+      }
+      return
+    }
+    if (e.target.closest('[data-oc-reload]')) {
+      openCodeHandlers.onReload?.()
       return
     }
     if (e.target.closest('[data-new-session]')) {
       mobileViewState.opencode = 'detail'
       setTool('opencode')
-      root.querySelector('#oc-app textarea')?.focus()
+      if (liveSessionsEnabled && openCodeHandlers.onNewSession) {
+        openCodeHandlers.onNewSession()
+      } else {
+        root.querySelector('#oc-app textarea')?.focus()
+      }
       return
     }
     const jump = e.target.closest('[data-jump]')
@@ -1291,6 +1388,32 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
 
   let unbindOverlay = () => {}
 
+  function setLiveSessions(list, { activeId, loading = false, error = null } = {}) {
+    liveSessionsEnabled = true
+    liveSessions = Array.isArray(list) ? list.slice() : []
+    if (activeId !== undefined) liveActiveSessionId = activeId || null
+    liveSessionsLoading = !!loading
+    liveSessionsError = error || null
+    renderSidebarLists()
+    if (activeTool === 'canvas') renderCanvasView()
+  }
+
+  function setOpenCodeHandlers({ onSelectSession, onNewSession, onReload } = {}) {
+    openCodeHandlers = {
+      onSelectSession: typeof onSelectSession === 'function' ? onSelectSession : null,
+      onNewSession: typeof onNewSession === 'function' ? onNewSession : null,
+      onReload: typeof onReload === 'function' ? onReload : null,
+    }
+    if (liveSessionsEnabled) renderSidebarLists()
+  }
+
+  function setProjectLabel(label) {
+    const clean = typeof label === 'string' ? label.trim() : ''
+    liveProjectLabel = clean
+    if (brandProjEl && clean) brandProjEl.textContent = clean
+    if (drawerCat === 'opencode') renderDrawerContent()
+  }
+
   return {
     get activeTool() {
       return activeTool
@@ -1307,6 +1430,10 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
     ocRoot: root.querySelector('#oc-app'),
     setTool,
     setNavMode,
+    setLiveSessions,
+    setSessions: setLiveSessions,
+    setOpenCodeHandlers,
+    setProjectLabel,
     bindOverlay(ctx) {
       overlayCtx = ctx
       const off1 = ctx.bus.on('files:state', ({ open }) => setFilesOpenUI(open))

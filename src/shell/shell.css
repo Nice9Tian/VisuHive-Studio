@@ -526,6 +526,47 @@ html[data-color-scheme='dark'] {
   flex: none;
 }
 
+.yj-sb-empty {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 9px;
+  font-size: 12px;
+  color: var(--shell-fg-faint);
+}
+
+.yj-sb-retry-btn,
+.yj-mob-retry-btn {
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--shell-border);
+  background: var(--shell-bg-2);
+  color: var(--shell-fg);
+  font-size: 11px;
+  cursor: pointer;
+  flex: none;
+}
+
+.yj-sb-retry-btn:hover,
+.yj-mob-retry-btn:hover {
+  background: var(--shell-bg-3);
+  border-color: var(--shell-border-strong);
+}
+
+.yj-mob-empty {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 16px 14px;
+  border-radius: 12px;
+  border: 1px dashed var(--shell-border);
+  color: var(--shell-fg-muted);
+  font-size: 13px;
+}
+
 .yj-sb-divider {
   height: 1px;
   background: var(--shell-border);
