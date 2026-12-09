@@ -1,8 +1,10 @@
 // 工作区入口：解析运行时配置，挂载 Workspace App Shell（左侧切换栏 + OpenCode/PromptCut/Canvas 舞台），
-// 渲染 OpenCode 视图并挂载常驻共享协作层；仅在 mock 模式下启动演示时间线。
+// 按模式渲染 OpenCode 演示底图或真实 OpenCode 2.4.4 同源 iframe 桥接层，再挂载常驻共享协作层。
+import './opencode/bridge.css'
 import { resolveRuntimeConfig } from './config.js'
 import { mountShell } from './shell/shell.js'
 import { mountReplica, setColorScheme } from './replica/replica.js'
+import { mountOpenCodeBridge } from './opencode/bridge.js'
 import { createOpenCodeAdapter } from './overlay/core/adapter.js'
 import { createOverlay, installFeatures, FEATURES } from './overlay/index.js'
 import { startDemo } from './demo/demo.js'
@@ -11,6 +13,8 @@ const LIVE_THEME_KEY = 'yj-studio-theme'
 const params = new URLSearchParams(location.search)
 const config = resolveRuntimeConfig()
 
+let opencodeBridge = null
+
 function toggleLiveTheme() {
   const isDark = document.documentElement.dataset.colorScheme === 'dark'
   const next = isDark ? 'light' : 'dark'
@@ -18,6 +22,7 @@ function toggleLiveTheme() {
     localStorage.setItem(LIVE_THEME_KEY, next)
   } catch {}
   setColorScheme(next)
+  opencodeBridge?.syncTheme(next)
 }
 
 const shell = mountShell(document.getElementById('yj-shell-root'), {
@@ -30,10 +35,21 @@ const shell = mountShell(document.getElementById('yj-shell-root'), {
   },
 })
 
-mountReplica(shell.ocRoot)
+if (config.mock) {
+  mountReplica(shell.ocRoot)
+} else {
+  let storedTheme = null
+  try {
+    storedTheme = localStorage.getItem(LIVE_THEME_KEY)
+  } catch {}
+  const initialTheme = params.get('theme') || storedTheme || 'system'
+  setColorScheme(initialTheme)
+  opencodeBridge = mountOpenCodeBridge(shell.ocRoot, { config, shell })
+  opencodeBridge.syncTheme(initialTheme)
+}
 
 const ctx = createOverlay({
-  adapter: createOpenCodeAdapter({ shell, config }),
+  adapter: createOpenCodeAdapter({ shell, config, opencodeBridge }),
   runtime: config,
 })
 shell.bindOverlay(ctx)
@@ -44,15 +60,10 @@ installFeatures(
   FEATURES.map((f) => f[0]).filter((k) => !off.includes(k)),
 )
 
-window.__visuhiveStudio = { runtime: config, shell, ctx }
+window.__visuhiveStudio = { runtime: config, shell, ctx, opencodeBridge }
 
 if (config.mock) {
   startDemo(ctx, params, { shell })
 } else {
-  let storedTheme = null
-  try {
-    storedTheme = localStorage.getItem(LIVE_THEME_KEY)
-  } catch {}
-  setColorScheme(params.get('theme') || storedTheme || 'system')
   console.info('[VisuHive-Studio] live mode', config)
 }

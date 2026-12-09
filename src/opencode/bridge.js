@@ -1,0 +1,799 @@
+// Real OpenCode 2.4.4 same-origin iframe bridge & REST/SSE session synchronization.
+// Pure ES module (CSS is imported in src/main.js) so helpers and bridge logic can be tested directly in Node.
+
+const SESSION_ID_RE = /\/session\/([A-Za-z0-9_-]+)/
+const DEFAULT_POLL_MS = 10_000
+const DEFAULT_SESSION_CHECK_MS = 500
+const SSE_MIN_RETRY_MS = 15_000
+const SSE_MAX_RETRY_MS = 60_000
+const THEME_STORAGE_KEY = 'opencode-color-scheme'
+
+function escapeRegExp(s) {
+  return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+function normalizeBase(base) {
+  const raw = typeof base === 'string' && base.trim() ? base.trim() : '/opencode'
+  return raw.replace(/\/+$/, '') || '/opencode'
+}
+
+/**
+ * Extract an OpenCode session ID from a pathname or full URL.
+ * Matches `/session/<id>` (e.g. `/yj-studio/opencode/<encoded-dir>/session/ses_xxx`).
+ */
+export function parseOpenCodeSessionId(urlOrPath) {
+  if (typeof urlOrPath !== 'string' || !urlOrPath.trim()) return null
+  let pathname = urlOrPath.trim()
+  if (/^https?:\/\//i.test(pathname)) {
+    try {
+      pathname = new URL(pathname).pathname
+    } catch {
+      return null
+    }
+  } else {
+    pathname = pathname.split(/[?#]/, 1)[0]
+  }
+  const m = pathname.match(SESSION_ID_RE)
+  return m ? m[1] : null
+}
+
+/**
+ * Build the navigation URL for an OpenCode session, preserving any existing
+ * `<encoded-dir>` project prefix when the iframe is already inside a project route.
+ */
+export function buildSessionUrl(opencodeBase, sessionId, currentIframePathname = '') {
+  const base = normalizeBase(opencodeBase)
+  const sid = String(sessionId ?? '').trim()
+  if (!sid) return `${base}/`
+  const encodedId = encodeURIComponent(sid)
+
+  if (typeof currentIframePathname === 'string' && currentIframePathname) {
+    let basePath = base
+    if (/^https?:\/\//i.test(base)) {
+      try {
+        basePath = new URL(base).pathname.replace(/\/+$/, '')
+      } catch {
+        basePath = ''
+      }
+    }
+    const cleanCurrent = currentIframePathname.split(/[?#]/, 1)[0]
+    const re = new RegExp(`^${escapeRegExp(basePath)}/([^/]+)/session(?:/|$)`)
+    const match = cleanCurrent.match(re)
+    if (match && match[1] && match[1] !== 'session' && match[1] !== 'api') {
+      return `${base}/${match[1]}/session/${encodedId}`
+    }
+  }
+
+  return `${base}/session/${encodedId}`
+}
+
+/**
+ * Format an epoch timestamp or ISO date string into a concise relative label.
+ */
+export function formatRelativeUpdated(ts, now = Date.now()) {
+  if (ts == null || ts === '') return ''
+  let ms = null
+  if (typeof ts === 'number' && Number.isFinite(ts)) {
+    ms = ts < 1e12 ? ts * 1000 : ts
+  } else if (typeof ts === 'string') {
+    const trimmed = ts.trim()
+    if (!trimmed) return ''
+    if (/^\d+(\.\d+)?$/.test(trimmed)) {
+      const n = Number(trimmed)
+      ms = n < 1e12 ? n * 1000 : n
+    } else {
+      const parsed = Date.parse(trimmed)
+      if (!Number.isNaN(parsed)) ms = parsed
+      else return trimmed
+    }
+  }
+  if (ms == null) return ''
+
+  const diffSec = Math.max(0, Math.floor((now - ms) / 1000))
+  if (diffSec < 60) return '刚刚'
+  const diffMin = Math.floor(diffSec / 60)
+  if (diffMin < 60) return `${diffMin} 分钟前`
+  const diffHr = Math.floor(diffMin / 60)
+  if (diffHr < 24) return `${diffHr} 小时前`
+  const diffDay = Math.floor(diffHr / 24)
+  if (diffDay < 7) return `${diffDay} 天前`
+  const d = new Date(ms)
+  const mm = String(d.getMonth() + 1).padStart(2, '0')
+  const dd = String(d.getDate()).padStart(2, '0')
+  return `${d.getFullYear()}-${mm}-${dd}`
+}
+
+function toTimestampMs(v) {
+  if (typeof v === 'number' && Number.isFinite(v)) return v < 1e12 ? v * 1000 : v
+  if (typeof v === 'string' && v.trim()) {
+    if (/^\d+(\.\d+)?$/.test(v.trim())) {
+      const n = Number(v.trim())
+      return n < 1e12 ? n * 1000 : n
+    }
+    const parsed = Date.parse(v)
+    if (!Number.isNaN(parsed)) return parsed
+  }
+  return 0
+}
+
+/**
+ * Normalize raw JSON from `GET {opencodeBase}/api/session` into a sorted array of
+ * `{ id, title, updated, updatedAt, directory, messageCount }`.
+ */
+export function normalizeSessionList(raw, { now = Date.now() } = {}) {
+  const arr = Array.isArray(raw)
+    ? raw
+    : Array.isArray(raw?.sessions)
+      ? raw.sessions
+      : Array.isArray(raw?.data)
+        ? raw.data
+        : Array.isArray(raw?.items)
+          ? raw.items
+          : []
+
+  const normalized = []
+  for (let i = 0; i < arr.length; i++) {
+    const item = arr[i]
+    if (!item || typeof item !== 'object') continue
+    const id = typeof item.id === 'string' ? item.id.trim() : ''
+    if (!id) continue
+
+    const rawTitle = item.title ?? item.name ?? item.slug ?? ''
+    const title = typeof rawTitle === 'string' && rawTitle.trim() ? rawTitle.trim() : '未命名会话'
+
+    const rawUpdated = item.time?.updated ?? item.updatedAt ?? item.updated ?? item.time?.created ?? item.createdAt ?? null
+    const updatedAt = toTimestampMs(rawUpdated)
+    const updated = formatRelativeUpdated(rawUpdated, now)
+
+    const directory =
+      typeof item.directory === 'string'
+        ? item.directory.trim()
+        : typeof item.cwd === 'string'
+          ? item.cwd.trim()
+          : ''
+
+    let messageCount = null
+    if (typeof item.messageCount === 'number' && Number.isFinite(item.messageCount)) {
+      messageCount = item.messageCount
+    } else if (Array.isArray(item.messages)) {
+      messageCount = item.messages.length
+    } else if (typeof item.summary?.messages === 'number' && Number.isFinite(item.summary.messages)) {
+      messageCount = item.summary.messages
+    }
+
+    normalized.push({
+      id,
+      title,
+      updated,
+      updatedAt,
+      directory,
+      messageCount,
+      _idx: i,
+    })
+  }
+
+  normalized.sort((a, b) => (b.updatedAt - a.updatedAt) || (a._idx - b._idx))
+  return normalized.map(({ _idx, ...rest }) => rest)
+}
+
+/**
+ * Extract project working directory path from `/api/project` or `/api/path` payloads,
+ * falling back to session directory metadata.
+ */
+export function extractProjectPath(projectInfo, sessionsList = [], activeId = null) {
+  const pickFromObj = (obj) => {
+    if (!obj || typeof obj !== 'object') return ''
+    for (const key of ['worktree', 'directory', 'cwd', 'path']) {
+      if (typeof obj[key] === 'string' && obj[key].trim()) return obj[key].trim()
+    }
+    return ''
+  }
+
+  if (Array.isArray(projectInfo)) {
+    for (const item of projectInfo) {
+      const found = pickFromObj(item)
+      if (found) return found
+    }
+  } else {
+    const found = pickFromObj(projectInfo)
+    if (found) return found
+  }
+
+  if (Array.isArray(sessionsList) && sessionsList.length) {
+    if (activeId) {
+      const cur = sessionsList.find((s) => s.id === activeId)
+      if (cur?.directory) return cur.directory
+    }
+    const withDir = sessionsList.find((s) => s.directory)
+    if (withDir?.directory) return withDir.directory
+  }
+
+  return ''
+}
+
+function basenameOfPath(p) {
+  const clean = String(p || '').replace(/\/+$/, '')
+  if (!clean) return ''
+  const parts = clean.split('/')
+  return parts[parts.length - 1] || ''
+}
+
+async function readErrorMessage(res, fallback) {
+  try {
+    const text = await res.text()
+    if (!text) return fallback
+    try {
+      const data = JSON.parse(text)
+      if (typeof data?.error === 'string' && data.error.trim()) {
+        return data.error.trim().slice(0, 180)
+      }
+      if (typeof data?.message === 'string' && data.message.trim()) {
+        return data.message.trim().slice(0, 180)
+      }
+    } catch {
+      // ignore non-JSON body
+    }
+  } catch {
+    // ignore read failure
+  }
+  return fallback
+}
+
+function resolveColorScheme(scheme) {
+  if (scheme === 'dark' || scheme === 'light') return scheme
+  try {
+    return globalThis.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+  } catch {
+    return 'light'
+  }
+}
+
+/**
+ * Mount the live OpenCode 2.4.4 same-origin iframe bridge and session synchronizer.
+ */
+export function mountOpenCodeBridge(
+  root,
+  {
+    config = null,
+    shell = null,
+    fetchImpl = globalThis.fetch,
+    EventSourceImpl = globalThis.EventSource,
+    pollIntervalMs = DEFAULT_POLL_MS,
+    sessionCheckIntervalMs = DEFAULT_SESSION_CHECK_MS,
+  } = {},
+) {
+  const opencodeBase = normalizeBase(config?.opencodeBase)
+  const rootUrl = `${opencodeBase}/`
+  const doFetch = typeof fetchImpl === 'function' ? fetchImpl.bind(globalThis) : null
+
+  let destroyed = false
+  let frame = null
+  let bannerEl = null
+  let bannerMsgEl = null
+  let sessions = []
+  let currentSessionId = null
+  let projectPath = ''
+  let projectFetched = false
+  let lastError = null
+  let lastStatusCode = null
+  let online = false
+  let loading = true
+  let currentThemePref = 'light'
+
+  let pollTimer = null
+  let sessionCheckTimer = null
+  let sseDebounceTimer = null
+  let eventSource = null
+  let sseRetryAfter = 0
+  let sseBackoffMs = SSE_MIN_RETRY_MS
+  let detachIframeListeners = () => {}
+
+  const sessionListeners = new Set()
+
+  const notifySessionListeners = (sid) => {
+    for (const fn of sessionListeners) {
+      try {
+        fn(sid)
+      } catch {}
+    }
+  }
+
+  const pushToShell = () => {
+    const updater = shell?.setLiveSessions || shell?.setSessions
+    if (typeof updater === 'function') {
+      updater(sessions, {
+        activeId: currentSessionId,
+        loading,
+        error: lastError,
+      })
+    }
+    const label = basenameOfPath(projectPath)
+    if (label && typeof shell?.setProjectLabel === 'function') {
+      shell.setProjectLabel(label)
+    }
+  }
+
+  const setBanner = (errorText) => {
+    if (!bannerEl || !bannerMsgEl) return
+    if (!errorText) {
+      bannerEl.hidden = true
+      bannerMsgEl.textContent = ''
+      return
+    }
+    bannerMsgEl.textContent = String(errorText)
+    bannerEl.hidden = false
+  }
+
+  // Build DOM safely using createElement / textContent (no innerHTML with dynamic data)
+  if (root && typeof globalThis.document?.createElement === 'function') {
+    const doc = root.ownerDocument || globalThis.document
+    const wrap = doc.createElement('div')
+    wrap.className = 'yj-oc-bridge'
+
+    bannerEl = doc.createElement('div')
+    bannerEl.className = 'yj-oc-banner'
+    bannerEl.hidden = true
+    bannerEl.setAttribute('role', 'status')
+
+    const info = doc.createElement('div')
+    info.className = 'yj-oc-banner-info'
+
+    const dot = doc.createElement('span')
+    dot.className = 'yj-oc-banner-dot'
+    bannerMsgEl = doc.createElement('span')
+    bannerMsgEl.className = 'yj-oc-banner-msg'
+    info.appendChild(dot)
+    info.appendChild(bannerMsgEl)
+
+    const acts = doc.createElement('div')
+    acts.className = 'yj-oc-banner-acts'
+
+    const retryBtn = doc.createElement('button')
+    retryBtn.type = 'button'
+    retryBtn.className = 'yj-oc-banner-btn is-primary'
+    retryBtn.textContent = '重试连接'
+    retryBtn.addEventListener('click', () => {
+      reload()
+    })
+
+    const openBtn = doc.createElement('button')
+    openBtn.type = 'button'
+    openBtn.className = 'yj-oc-banner-btn'
+    openBtn.textContent = '在新标签打开'
+    openBtn.addEventListener('click', () => {
+      try {
+        globalThis.window?.open?.(rootUrl, '_blank', 'noopener')
+      } catch {}
+    })
+
+    acts.appendChild(retryBtn)
+    acts.appendChild(openBtn)
+    bannerEl.appendChild(info)
+    bannerEl.appendChild(acts)
+
+    frame = doc.createElement('iframe')
+    frame.className = 'yj-oc-frame'
+    frame.title = 'OpenCode'
+    frame.setAttribute('allow', 'clipboard-read; clipboard-write')
+    frame.src = rootUrl
+
+    wrap.appendChild(bannerEl)
+    wrap.appendChild(frame)
+    root.replaceChildren(wrap)
+  }
+
+  function getFrame() {
+    return frame
+  }
+
+  function getWindow() {
+    try {
+      return frame?.contentWindow || null
+    } catch {
+      return null
+    }
+  }
+
+  function getDocument() {
+    try {
+      return frame?.contentDocument || frame?.contentWindow?.document || null
+    } catch {
+      return null
+    }
+  }
+
+  function readIframePathname() {
+    try {
+      return frame?.contentWindow?.location?.pathname || ''
+    } catch {
+      return ''
+    }
+  }
+
+  function syncThemeToIframe(scheme = currentThemePref) {
+    const resolved = resolveColorScheme(scheme)
+    try {
+      const doc = getDocument()
+      if (doc?.documentElement) {
+        doc.documentElement.dataset.colorScheme = resolved
+      }
+    } catch {}
+  }
+
+  function syncTheme(scheme) {
+    const pref = scheme === 'dark' || scheme === 'light' || scheme === 'system' ? scheme : 'light'
+    currentThemePref = pref
+    try {
+      globalThis.localStorage?.setItem(THEME_STORAGE_KEY, pref)
+    } catch {}
+    syncThemeToIframe(pref)
+  }
+
+  function checkSessionChange() {
+    if (destroyed) return
+    const detected = parseOpenCodeSessionId(readIframePathname())
+    if (detected !== currentSessionId) {
+      currentSessionId = detected
+      if (!projectPath) {
+        projectPath = extractProjectPath(null, sessions, currentSessionId)
+      }
+      pushToShell()
+      notifySessionListeners(currentSessionId)
+    }
+  }
+
+  function closeEventSource() {
+    if (sseDebounceTimer != null) {
+      clearTimeout(sseDebounceTimer)
+      sseDebounceTimer = null
+    }
+    if (eventSource) {
+      try {
+        eventSource.close()
+      } catch {}
+      eventSource = null
+    }
+  }
+
+  function scheduleSseRefresh() {
+    if (destroyed || sseDebounceTimer != null) return
+    sseDebounceTimer = setTimeout(() => {
+      sseDebounceTimer = null
+      refreshSessions()
+    }, 300)
+  }
+
+  function connectEventSource() {
+    if (destroyed || !online || eventSource || typeof EventSourceImpl !== 'function') return
+    if (Date.now() < sseRetryAfter) return
+
+    let es
+    try {
+      es = new EventSourceImpl(`${opencodeBase}/api/event`)
+    } catch {
+      sseRetryAfter = Date.now() + sseBackoffMs
+      sseBackoffMs = Math.min(SSE_MAX_RETRY_MS, sseBackoffMs * 2)
+      return
+    }
+
+    eventSource = es
+    const onEvent = (ev) => {
+      if (destroyed) return
+      sseBackoffMs = SSE_MIN_RETRY_MS
+      let type = typeof ev?.type === 'string' ? ev.type : ''
+      if (typeof ev?.data === 'string' && ev.data) {
+        try {
+          const parsed = JSON.parse(ev.data)
+          if (typeof parsed?.type === 'string') type = parsed.type
+        } catch {}
+      }
+      if (!type || type === 'message' || type.toLowerCase().includes('session')) {
+        scheduleSseRefresh()
+      }
+    }
+
+    es.addEventListener?.('message', onEvent)
+    es.addEventListener?.('session.created', onEvent)
+    es.addEventListener?.('session.updated', onEvent)
+    es.addEventListener?.('session.deleted', onEvent)
+    es.addEventListener?.('error', () => {
+      closeEventSource()
+      sseRetryAfter = Date.now() + sseBackoffMs
+      sseBackoffMs = Math.min(SSE_MAX_RETRY_MS, sseBackoffMs * 2)
+    })
+  }
+
+  async function fetchProjectInfoOnce() {
+    if (destroyed || projectFetched || !doFetch) return
+    projectFetched = true
+    for (const ep of [`${opencodeBase}/api/project`, `${opencodeBase}/api/path`]) {
+      try {
+        const res = await doFetch(ep, { headers: { Accept: 'application/json' } })
+        if (!res.ok) continue
+        const data = await res.json()
+        const extracted = extractProjectPath(data, sessions, currentSessionId)
+        if (extracted) {
+          projectPath = extracted
+          return
+        }
+      } catch {
+        // optional endpoint; ignore failures
+      }
+    }
+  }
+
+  async function refreshSessions() {
+    if (destroyed || !doFetch) {
+      return { ok: false, sessions, status: null, error: 'fetch unavailable' }
+    }
+    try {
+      const res = await doFetch(`${opencodeBase}/api/session`, {
+        headers: { Accept: 'application/json' },
+      })
+      if (destroyed) return { ok: false, sessions, status: res.status, error: null }
+      lastStatusCode = res.status
+
+      if (!res.ok) {
+        online = false
+        loading = false
+        const fallbackMsg =
+          res.status === 503
+            ? 'OpenCode 服务未运行或暂不可用（503）'
+            : `OpenCode 接口异常（HTTP ${res.status}）`
+        lastError = await readErrorMessage(res, fallbackMsg)
+        closeEventSource()
+        setBanner(lastError)
+        pushToShell()
+        return { ok: false, sessions, status: res.status, error: lastError }
+      }
+
+      const payload = await res.json()
+      if (destroyed) return { ok: true, sessions, status: res.status, error: null }
+
+      sessions = normalizeSessionList(payload)
+      online = true
+      loading = false
+      lastError = null
+      setBanner(null)
+
+      if (!projectFetched) {
+        await fetchProjectInfoOnce()
+      }
+      if (!projectPath) {
+        projectPath = extractProjectPath(null, sessions, currentSessionId)
+      }
+
+      pushToShell()
+      connectEventSource()
+      return { ok: true, sessions, status: res.status, error: null }
+    } catch {
+      if (destroyed) return { ok: false, sessions, status: null, error: null }
+      online = false
+      loading = false
+      lastStatusCode = null
+      lastError = '无法连接到 OpenCode 服务'
+      closeEventSource()
+      setBanner(lastError)
+      pushToShell()
+      return { ok: false, sessions, status: null, error: lastError }
+    }
+  }
+
+  function openSession(id) {
+    const sid = String(id ?? '').trim()
+    if (!sid || destroyed) return
+
+    let navigatedViaClick = false
+    try {
+      const doc = getDocument()
+      if (doc?.querySelectorAll) {
+        const links = doc.querySelectorAll('a[href*="/session/"]')
+        for (const link of links) {
+          const href = link.getAttribute?.('href') || ''
+          if (parseOpenCodeSessionId(href) === sid) {
+            link.click?.()
+            navigatedViaClick = true
+            break
+          }
+        }
+      }
+    } catch {}
+
+    if (!navigatedViaClick && frame) {
+      const targetUrl = buildSessionUrl(opencodeBase, sid, readIframePathname())
+      try {
+        if (frame.contentWindow?.location?.assign) {
+          frame.contentWindow.location.assign(targetUrl)
+        } else {
+          frame.src = targetUrl
+        }
+      } catch {
+        frame.src = targetUrl
+      }
+    }
+
+    if (currentSessionId !== sid) {
+      currentSessionId = sid
+      pushToShell()
+      notifySessionListeners(currentSessionId)
+    }
+  }
+
+  async function createSession({ title } = {}) {
+    if (destroyed || !doFetch) return null
+    const body = title ? { title: String(title) } : {}
+    try {
+      const res = await doFetch(`${opencodeBase}/api/session`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify(body),
+      })
+      if (destroyed) return null
+      lastStatusCode = res.status
+
+      if (!res.ok) {
+        online = false
+        const fallbackMsg =
+          res.status === 503
+            ? 'OpenCode 服务未运行，无法新建会话（503）'
+            : `新建会话失败（HTTP ${res.status}）`
+        lastError = await readErrorMessage(res, fallbackMsg)
+        setBanner(lastError)
+        pushToShell()
+        return null
+      }
+
+      const created = await res.json()
+      if (destroyed) return null
+      const createdId = typeof created?.id === 'string' ? created.id.trim() : ''
+      await refreshSessions()
+      if (createdId) {
+        if (!sessions.some((s) => s.id === createdId)) {
+          sessions = normalizeSessionList([created, ...sessions])
+          pushToShell()
+        }
+        openSession(createdId)
+      }
+      return created
+    } catch {
+      if (destroyed) return null
+      online = false
+      lastError = '无法连接到 OpenCode 服务，新建会话失败'
+      setBanner(lastError)
+      pushToShell()
+      return null
+    }
+  }
+
+  function reload() {
+    if (destroyed) return
+    projectFetched = false
+    sseRetryAfter = 0
+    sseBackoffMs = SSE_MIN_RETRY_MS
+    if (frame) {
+      const target = currentSessionId
+        ? buildSessionUrl(opencodeBase, currentSessionId, readIframePathname())
+        : rootUrl
+      frame.src = target
+    }
+    refreshSessions()
+  }
+
+  if (frame) {
+    frame.addEventListener('load', () => {
+      if (destroyed) return
+      detachIframeListeners()
+      syncThemeToIframe()
+      try {
+        const win = frame.contentWindow
+        if (win?.addEventListener) {
+          const onNav = () => checkSessionChange()
+          win.addEventListener('popstate', onNav)
+          win.addEventListener('hashchange', onNav)
+          detachIframeListeners = () => {
+            try {
+              win.removeEventListener('popstate', onNav)
+              win.removeEventListener('hashchange', onNav)
+            } catch {}
+          }
+        }
+      } catch {
+        detachIframeListeners = () => {}
+      }
+      checkSessionChange()
+    })
+  }
+
+  const onVisibilityChange = () => {
+    if (destroyed) return
+    if (globalThis.document?.visibilityState !== 'hidden') {
+      refreshSessions()
+      checkSessionChange()
+    }
+  }
+  if (typeof globalThis.document?.addEventListener === 'function') {
+    globalThis.document.addEventListener('visibilitychange', onVisibilityChange)
+  }
+
+  if (pollIntervalMs > 0) {
+    pollTimer = setInterval(() => {
+      if (destroyed) return
+      if (globalThis.document?.visibilityState === 'hidden') return
+      refreshSessions()
+    }, pollIntervalMs)
+  }
+
+  if (frame && sessionCheckIntervalMs > 0) {
+    sessionCheckTimer = setInterval(() => {
+      if (destroyed) return
+      if (globalThis.document?.visibilityState === 'hidden') return
+      checkSessionChange()
+    }, sessionCheckIntervalMs)
+  }
+
+  shell?.setOpenCodeHandlers?.({
+    onSelectSession: openSession,
+    onNewSession: () => createSession(),
+    onReload: reload,
+  })
+
+  // Initial sync
+  pushToShell()
+  const ready = refreshSessions()
+
+  return {
+    ready,
+    refreshSessions,
+    createSession,
+    openSession,
+    syncTheme,
+    getFrame,
+    getDocument,
+    getWindow,
+    getSessionId: () => currentSessionId,
+    getSessionTitle: (id) => {
+      const target = id || currentSessionId
+      if (target) {
+        const found = sessions.find((s) => s.id === target)
+        if (found?.title) return found.title
+      }
+      if (!id || id === currentSessionId) {
+        try {
+          const el = getDocument()?.querySelector?.('[data-session-title]')
+          const text = el?.textContent?.trim()
+          if (text) return text
+        } catch {}
+      }
+      return null
+    },
+    getProjectPath: () => projectPath || extractProjectPath(null, sessions, currentSessionId),
+    getSessions: () => sessions.slice(),
+    getStatus: () => ({ online, loading, error: lastError, statusCode: lastStatusCode }),
+    onSessionChange(fn) {
+      sessionListeners.add(fn)
+      return () => sessionListeners.delete(fn)
+    },
+    reload,
+    destroy() {
+      if (destroyed) return
+      destroyed = true
+      closeEventSource()
+      detachIframeListeners()
+      if (pollTimer != null) {
+        clearInterval(pollTimer)
+        pollTimer = null
+      }
+      if (sessionCheckTimer != null) {
+        clearInterval(sessionCheckTimer)
+        sessionCheckTimer = null
+      }
+      if (typeof globalThis.document?.removeEventListener === 'function') {
+        globalThis.document.removeEventListener('visibilitychange', onVisibilityChange)
+      }
+      sessionListeners.clear()
+    },
+  }
+}
