@@ -1,115 +1,133 @@
-# yj-studio 协作层 · 设计演示（mockup）
+# VisuHive-Studio
 
-给用户审 UI 用的演示页：在一个仿 OpenCode 2.4.4 网页的底图上，挂一层我们自己的「协作层」（文件面板、聊天板、在场、视图位置小眼睛、光标共享）。
-**不连任何后端**，数据全是假的；小王、小李、小陈三个假用户按 60 秒一圈的固定时间线循环动作，事件经一个「假网络」延迟 0.5～1 秒到达。
+**VisuHive-Studio** 是一个统一的多工具协作工作区（Workspace App Shell），在同一浏览器标签页内整合：
 
-以后真实现时，协作层由一个 `<script>` 注入 visuhive.com/yj-studio/opencode/ 的页面：往 `<html>` 下挂一个 Shadow DOM 容器（`<yj-overlay>`），不碰 OpenCode 自己的 DOM。
+- **OpenCode 2.4.4**：同源 `<iframe>` 实时接入（会话列表同步、新建会话、DOM 坐标桥接、拖拽/按钮 `@file` 引用、明暗主题同步与 503 离线降级）。
+- **PromptCut 视觉剪辑器**：同源 `<iframe>` 嵌入与严格同源 `postMessage` 桥接（草稿列表、撤销/重做、面板工具联动、片段引用、超时未连接降级）。
+- **Canvas 画布槽位**：为多画布视觉引擎（VibeFrontend）预留的工作区视图。
+- **常驻共享协作层（`<yj-overlay>` Shadow DOM）**：
+  - **文件面板**：实时对接 `desktop-files` API（目录浏览、8 MiB 分片上传、下载/打包、预览、回收站），在 `?mock=1` 下回退到内存虚拟文件系统。
+  - **实时协作**：在场状态（在线名单、会话气泡）、视图位置小眼睛、跨端锚点光标共享与团队聊天板，内置零依赖 Node 24 协作服务端（`server/collab-server.mjs`，支持 WebSocket 与 SSE + POST 自动降级）。
 
-## 启动
+生产环境部署与门户反向代理集成请参见 **[docs/PORTAL-INTEGRATION.md](./docs/PORTAL-INTEGRATION.md)**。
 
-端口必须用本账号 port-gate 段里的（不要用 20002、20003，别的东西在用）：
+---
+
+## 运行模式：生产 Live 模式 vs `?mock=1` 演示模式
+
+运行时配置由 `src/config.js`（`resolveRuntimeConfig()`）统一解析，按优先级从低到高合并：
+1. `location.pathname` 自动推导 `portalBase`（及可选 `<meta name="visuhive-portal-base">`），派生 `opencodeBase`、`filesBase`、`promptcutBase`、`collabBase`；
+2. 可选门户注入全局对象 `window.__VISUHIVE_STUDIO_CONFIG__`；
+3. URL 查询参数覆写（`?mock=1|0`、`?opencode=`、`?files=`、`?promptcut=`、`?collab=`，严格校验为同源安全路径）。
+
+- **生产 Live 模式（默认，`mock: false`）**：
+  - 连接真实同源 OpenCode、Files、PromptCut 与 Collab 后端；
+  - 任一后端离线或返回 503 时优雅降级，不阻塞其余工作区界面；
+  - 调试句柄挂载于 `window.__visuhiveStudio`。
+- **离线演示模式（`?mock=1`）**：
+  - 传入 `?mock=1` 或任意演示参数（`?demo=1`、`?demo=collapsed`、`?t=19`、`?speed=2`、`?paused`）自动进入离线演示模式；
+  - 挂载仿 OpenCode 静态底图（`src/replica/`）、内存文件树（`fakefs.js`）与 60 秒循环的多人协作脚本（`src/demo/`），不依赖任何后端；
+  - 传入 `?mock=0` 可强制进入 Live 模式。
+
+---
+
+## 快速开发启动
+
+需要 **Node.js 24+**。先安装开发依赖：
 
 ```bash
-cd ~/yj-studio-mockup
-P=$(port-gate alloc)            # 本账号段里的一个空闲端口
-MOCK_PORT=$P npx vite            # 只听 127.0.0.1
+npm ci
 ```
 
-从 Windows 经 Tailscale 看：监听本机的 Tailscale 地址，再用主机名打开。
+### 1. 启动前端开发服务器（Vite）
+
+`vite.config.js` 全部通过环境变量驱动，不硬编码主机名或端口：
 
 ```bash
-MOCK_HOST=$(tailscale ip -4) MOCK_PORT=$P npx vite
-# Windows 上打开 http://neco9tian-fn60g-we:$P/
+# 最简本地预览（打开 http://127.0.0.1:<port>/?mock=1）
+MOCK_PORT=20100 npx vite
+
+# 联调真实后端（按需提供各代理目标）
+MOCK_HOST=127.0.0.1 \
+MOCK_PORT=20100 \
+MOCK_ALLOWED_HOSTS=localhost \
+PROMPTCUT_TARGET=http://127.0.0.1:20002 \
+OPENCODE_TARGET=http://127.0.0.1:<opencode-port> \
+FILES_TARGET=http://127.0.0.1:<files-port> \
+COLLAB_TARGET=http://127.0.0.1:20048 \
+npx vite
 ```
 
-- `MOCK_HOST`：监听地址，缺省 `127.0.0.1`。
-- `MOCK_PORT`：端口，必填（不填 vite 会报错退出），`strictPort`，端口被占就失败、不会换端口。
-- `allowedHosts`：`neco9tian-fn60g-we`、`neco9tian-fn60g-we.local`、`localhost`。
-- `npx vite build` 编到 `dist/`（`base: './'`，可以放在任何子路径下）。
+环境变量说明：
 
-### 页面参数（给截图和复查用，平时不用）
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `MOCK_PORT` | *(必填)* | Vite 开发服务器监听端口（`strictPort: true`） |
+| `MOCK_HOST` | `127.0.0.1` | Vite 监听地址 |
+| `MOCK_ALLOWED_HOSTS` | `localhost` | 逗号分隔的允许 `Host` 白名单 |
+| `PROMPTCUT_TARGET` | `http://127.0.0.1:20002` | PromptCut 代理目标（`/promptcut`、`/api`、`/docservice`、`/@media`、`/catalog`、`/@cards-dom`） |
+| `OPENCODE_TARGET` | *(可选)* | 设置后代理 `/opencode`（含 WebSocket） |
+| `FILES_TARGET` | *(可选)* | 设置后代理 `/files` |
+| `COLLAB_TARGET` | *(可选)* | 设置后代理 `/collab`（含 WebSocket） |
 
-| 参数 | 作用 |
+### 2. 启动本地实时协作服务端
+
+```bash
+# 默认监听 127.0.0.1:20048，可通过 COLLAB_* 环境变量配置
+npm run collab
+```
+
+### 3. 测试与生产构建
+
+```bash
+# 运行全部单元测试（Node 内置 node:test，零额外测试依赖）
+npm test
+
+# 构建生产静态包到 dist/（Vite base: './'，可挂载到任意子路径）
+npx vite build
+```
+
+---
+
+## 常用页面参数
+
+| 参数 | 说明 |
 | --- | --- |
-| `?nick=我` | 跳过昵称对话框，直接用这个昵称 |
-| `?ask` | 已经报过昵称也再弹一次对话框 |
-| `?theme=light\|dark\|system` | 主题（演示控制条里也能切） |
-| `?t=19` | 时间线从第 19 秒开始（之前的聊天会补上） |
-| `?speed=2`、`?paused` | 时间线速度、开始时暂停 |
-| `?rate=8`、`?interp=600` | 光标每秒发送次数、插值时长 |
-| `?open=files,chat` | 一进来就打开文件面板、聊天板 |
-| `?off=eyes,cursors` | 一进来就关掉这些功能 |
-| `?demo=collapsed` | 演示控制条收起 |
+| `?mock=1` / `?mock=0` | 强制开启演示模式 / 强制开启实时模式 |
+| `?tool=opencode\|promptcut\|canvas` | 初始激活的工具视图 |
+| `?nav=flat\|rail` | 左侧栏展开模式（平铺 / 紧凑图标栏） |
+| `?theme=light\|dark\|system` | 主题偏好 |
+| `?nick=<name>` / `?ask` | 跳过昵称弹窗直接使用指定昵称 / 强制重新弹出昵称框 |
+| `?open=files,chat` | 启动时自动打开文件面板 / 聊天板 |
+| `?off=eyes,cursors` | 启动时关闭指定协作模块 |
+| `?t=19`、`?speed=2`、`?paused`、`?demo=collapsed` | 演示模式时间线与控制条参数 |
+| `?opencode=`、`?files=`、`?promptcut=`、`?collab=` | 覆写同源服务端路径（须以 `/` 或 `./` 开头） |
 
-昵称、主题、窗口位置存在浏览器的 localStorage 里（读写失败也不影响演示）。
-
-## 怎么看
-
-- 第一次打开先弹「你叫什么？」：输入昵称，看到分到的颜色（演示里你是蓝色），点「进入」，时间线开始。
-- 左下角是**演示控制（不属于设计）**：暂停/继续/重来、速度、五个功能开关、主题、光标发送频率（2/4/8 次每秒）和插值时长（150/300/600ms）、重报昵称。可收起。
-- 时间线（60 秒一圈）：
-  - 小王（琥珀）一直在「重构登录页」。0–6 秒在靠下的地方看；6–16 秒慢慢往上滚到「记住我」的 hook；18–20.6 秒晃光标指着第 14 行 `}, [remember])`；19 秒发「看这个 useEffect，依赖是不是漏了」；停一会（光标变淡）；30 秒光标移到输入框；34–44 秒往下滚回底部；42 秒再发一条；48 秒光标到会话列表上；之后不动（变淡）。
-  - 小李（绿）0–16 秒在「修复上传进度条」，16 秒切到「重构登录页」（会话气泡滑过去，出现「小李 也在这个会话里」），看最上面，26 秒光标到标题栏，31 秒发「上传那个我来改」，34 秒回去。
-  - 小陈（紫）大部分时间在文件面板里看 `demo/src`（22–30 秒进 `components`），30–40 秒回「写周报脚本」，46 秒发一条。
-- 想看小王晃光标：大约 15 秒时点他的小眼睛跟过去。他的光标不在你视口里时，他的小眼睛会跟着脉冲。
-- 想看小眼睛的 ↓：自己往上滚到顶，小王在你下方。
+---
 
 ## 目录结构
 
+```text
+index.html                  SPA 入口页面（挂载 #yj-shell-root）
+vite.config.js              环境变量驱动的 Vite 开发代理与静态构建配置（base: './'）
+server/
+  collab-server.mjs         零依赖 Node 24 实时协作服务（WS /ws、SSE /events + /send、/state、/healthz）
+src/
+  config.js                 统一运行时配置解析与同源路径安全校验
+  main.js                   工作区入口：区分 live / mock 模式并串联 shell、bridge、overlay 与 collab
+  shell/                    Workspace App Shell（顶栏、平铺/图标侧栏、右栏、移动端视图、PromptCut 桥接）
+  opencode/                 OpenCode 2.4.4 同源 iframe 桥接、REST/SSE 会话同步与 503 降级横幅
+  overlay/                  Shadow DOM 共享协作层（<yj-overlay>）
+    core/                   host、bus、store、transport、adapter、identity、palette、features、topbar、launcher
+    files/                  文件面板（remote-fs.js 实时接口 + fakefs.js 演示数据）
+    chat/                   团队聊天板（频道 + 私聊）
+    presence/               在场状态、会话气泡、在线名单
+    eyes/                   视图位置小眼睛（按消息 ID + 百分比跨端同步）
+    cursors/                跨端锚点光标共享与摇晃提示
+    ui/                     悬浮窗管理、图标、头像、提示
+  replica/                  ?mock=1 离线演示用 OpenCode 静态底图与假数据
+  demo/                     ?mock=1 离线演示时间线、假网络与演示控制条
+tests/                      Node 原生 node:test 单元测试（config、remote-fs、opencode-adapter、collab-server）
+docs/
+  PORTAL-INTEGRATION.md     宿主机门户集成、反向代理、CSP 与 hardened systemd 部署指南
 ```
-index.html               入口页面（#oc-app 是底图的挂载点）
-vite.config.js           MOCK_HOST / MOCK_PORT / allowedHosts
-src/main.js              先画底图，再挂协作层，最后跑演示
-src/replica/             仿 OpenCode 的底图（不是要审的东西）
-  data.js                项目 demo 的 6 个会话、消息（每条有 data-msg-id）
-  replica.js/.css        侧边栏、会话标题栏、消息流（文字、工具调用、代码块、diff）、输入框、明暗主题、手机宽度的抽屉
-src/overlay/             要审的协作层（以后真实现就是这一部分）
-  index.js               createOverlay + installFeatures（五个功能的注册表）
-  core/host.js/.css      Shadow DOM 宿主、分层、设计变量（明暗两套）、主题跟随 <html data-color-scheme>、手机判断、共用的逐帧循环
-  core/bus.js            事件总线：假用户和以后服务器推来的数据都走它（事件清单写在文件头）
-  core/store.js          在线的人（peer:* 事件维护）
-  core/palette.js        用户色表（Okabe-Ito 为底 12 色，明暗各一份；首字的取法）
-  core/identity.js/.css  自报昵称的对话框、分颜色
-  core/config.js         可调参数（光标发送频率、插值时长、闲置变淡的时间）
-  core/features.js       功能开关：开 = mount，关 = unmount（清掉这个模块加的一切）
-  core/dispose.js        每个模块收集自己加的节点、样式、监听、逐帧函数，卸载时一次清掉
-  core/launcher.js/.css  右下角的启动器（文件、聊天，44px 大按钮，未读数红色）和新消息小预览；在线人数在会话标题栏上
-  core/adapter.js        OpenCode 适配层：注入层只经这里认识 OpenCode 的页面
-  ui/windows.js/.css     悬浮窗：拖动、缩放、最小化、吸附到右侧侧栏；手机上变底部抽屉
-  ui/icons.js avatar.js tooltip.js   图标、头像、悬停提示
-  files/                 文件面板（fakefs.js 是假文件树）
-  chat/                  聊天板
-  presence/              在场：会话列表气泡、标题栏头像、「也在这个会话里」、在线名单、文件面板里的人
-  eyes/                  视图位置小眼睛
-  cursors/               光标共享（sampler.js 是发送端：按频率抽样、判断「晃」）
-src/demo/                演示用（不属于设计）
-  script.js              三个假用户的时间线
-  timeline.js            时间线引擎
-  fakenet.js             假网络（0.5～1 秒延迟，同一人保序）
-  controls.js/.css       演示控制条
-tools/cdp.py scenarios.py  无头 Chrome + DevTools 协议的截图和检查：先起 vite，把端口写进 .devport，再跑 /opt/venvs/docs/bin/python tools/cdp.py <场景>
-shots/                   截图
-```
-
-## 各模块对应以后真实现的哪部分
-
-| 这里 | 以后 |
-| --- | --- |
-| `src/replica/` | 真的 OpenCode 2.4.4 网页（/yj-studio/opencode/），不归我们写 |
-| `core/adapter.js` | 唯一要按 OpenCode 真实 DOM 和路由改写的地方：会话列表项、标题栏、消息滚动区、每条消息的 id、输入框；路由从 URL 读会话 id |
-| `core/bus.js` + `demo/fakenet.js` | 连接层：WebSocket（或 SSE）收发同样的事件；`local:*` 是要发给服务器的，`peer:*`、`chat:message` 是服务器推来的 |
-| `demo/script.js`、`demo/timeline.js` | 没有对应：真的是别的人在操作 |
-| `core/identity.js` | 同样的对话框；颜色由服务器按在线的人分配（防两人同时进来撞色） |
-| `core/features.js` | 开关从仪表盘下发；演示里放在演示控制条上 |
-| `files/fakefs.js` | yj-studio 门户里 desktop-files 的接口（列目录、上传、下载、改名、删除、回收站） |
-| `cursors/sampler.js` | 原样用：我的鼠标 → 锚点 → 按频率发出，「晃」在发送端判断 |
-| 其余 `overlay/*` | 原样搬过去，由注入的 `<script>` 调 `createOverlay` + `installFeatures` |
-
-## 几个设计上的约定
-
-- **位置不按像素传**：视图位置是「视口中线所在的消息 id + 在这条消息里的百分比」；光标是锚点 `{region, msgId|sessionId, fx, fy}`（region：消息、会话列表项、标题栏、输入框、侧边栏）。收的一方按自己的布局还原，所以窗口大小、侧栏宽度不同也对得上；页面滚动时光标跟着内容走。
-- **小眼睛**：对方位置在我视口上方 → 贴消息区顶边、带 ↑；下方 → 贴底边、带 ↓；在视口里 → 没有箭头，停在对应高度，左边拖一条淡线指向那一行。几个人都在上方时并排。点一下平滑滚过去。
-- **光标**：只显示和我在同一个会话里的人；接收端插值；3 秒不动变淡；「晃」（发送端 900ms 内横向来回 ≥4 次）时名牌放大、光标一圈圈脉冲，对方的小眼睛也跟着脉冲。手机宽度不显示。
-- **首字**：颜色会重复，所以头像、气泡、小眼睛（手机上）、光标名牌都带昵称首字；「小、老、阿、大」开头的昵称取第二个字（小王 → 王），不然大家都是「小」。
-- **吸附到右侧**：给 `body` 加一条 `margin-right` 的样式把页面挤出一条侧栏，不改 OpenCode 的节点。**在真 OpenCode 上要验证**它的根布局吃不吃这一条（如果是 `position: fixed` 撑满的，就要换成别的挤法，或者干脆让侧栏盖在页面上）。
-- **层的先后**：在场 < 小眼睛 < 光标 < 悬浮窗 < 启动器 < 小预览 < 对话框。启动器和输入框、发送按钮重叠时自动挪到输入框上方；手机上开着抽屉时挪到抽屉上方。

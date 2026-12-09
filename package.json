@@ -1,12 +1,13 @@
 {
   "name": "visuhive-studio",
   "version": "1.0.0",
-  "description": "yj-studio 协作层（注入 OpenCode 网页）的视觉与交互演示页",
+  "description": "VisuHive-Studio unified multi-tool workspace (OpenCode, PromptCut, Canvas, and live collaboration overlay)",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node --test tests/*.test.mjs"
+    "test": "node --test tests/*.test.mjs",
+    "collab": "node server/collab-server.mjs"
   },
   "author": "",
   "license": "ISC",

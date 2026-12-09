@@ -7,6 +7,7 @@ import { mountReplica, setColorScheme } from './replica/replica.js'
 import { mountOpenCodeBridge } from './opencode/bridge.js'
 import { createOpenCodeAdapter } from './overlay/core/adapter.js'
 import { createOverlay, installFeatures, FEATURES } from './overlay/index.js'
+import { startLiveCollab } from './overlay/core/transport.js'
 import { startDemo } from './demo/demo.js'
 
 const LIVE_THEME_KEY = 'yj-studio-theme'
@@ -60,10 +61,18 @@ installFeatures(
   FEATURES.map((f) => f[0]).filter((k) => !off.includes(k)),
 )
 
-window.__visuhiveStudio = { runtime: config, shell, ctx, opencodeBridge }
+const studioHandle = { runtime: config, shell, ctx, opencodeBridge, collab: null }
+window.__visuhiveStudio = studioHandle
 
 if (config.mock) {
   startDemo(ctx, params, { shell })
 } else {
   console.info('[VisuHive-Studio] live mode', config)
+  startLiveCollab(ctx, { config, params })
+    .then((collab) => {
+      studioHandle.collab = collab
+    })
+    .catch((err) => {
+      console.warn('[VisuHive-Studio] live collab unavailable:', err)
+    })
 }
