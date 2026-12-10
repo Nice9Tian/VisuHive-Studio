@@ -1434,3 +1434,177 @@ test('mountOpenCodeBridge supports Route A initialTheme, postMessage theme sync,
     globalThis.location = prevLoc
   }
 })
+
+test('mountOpenCodeBridge does not open duplicate EventSource and refreshes on same-origin iframe yj-studio:session-event', async () => {
+  const prevDoc = globalThis.document
+  const prevWin = globalThis.window
+  const prevLoc = globalThis.location
+  const prevEventSource = globalThis.EventSource
+
+  let eventSourceConstructed = 0
+  class GuardEventSource {
+    constructor() {
+      eventSourceConstructed++
+      throw new Error('mountOpenCodeBridge should not open a duplicate EventSource')
+    }
+  }
+
+  const hostMessageListeners = new Set()
+  const mockHostWindow = {
+    addEventListener(type, fn) {
+      if (type === 'message') hostMessageListeners.add(fn)
+    },
+    removeEventListener(type, fn) {
+      if (type === 'message') hostMessageListeners.delete(fn)
+    },
+  }
+
+  const iframeWindow = {
+    location: { origin: 'https://studio.example', pathname: '/yj-studio/opencode/' },
+    addEventListener() {},
+    removeEventListener() {},
+    postMessage() {},
+  }
+  const iframeDoc = {
+    documentElement: { dataset: { embed: 'yj-studio' } },
+    getElementById: () => null,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+  }
+
+  function makeEl(tag) {
+    const el = {
+      tagName: String(tag).toUpperCase(),
+      className: '',
+      hidden: false,
+      textContent: '',
+      src: '',
+      children: [],
+      attrs: {},
+      setAttribute(k, v) {
+        this.attrs[k] = v
+      },
+      appendChild(child) {
+        this.children.push(child)
+        return child
+      },
+      replaceChildren(...nodes) {
+        this.children = [...nodes]
+      },
+      addEventListener() {},
+      removeEventListener() {},
+    }
+    if (tag === 'iframe') {
+      el.contentWindow = iframeWindow
+      el.contentDocument = iframeDoc
+    }
+    return el
+  }
+
+  const mockDoc = {
+    visibilityState: 'visible',
+    createElement: (tag) => makeEl(tag),
+    addEventListener() {},
+    removeEventListener() {},
+  }
+  const root = makeEl('div')
+  root.ownerDocument = mockDoc
+
+  let sessionFetchCount = 0
+  let currentSessions = [{ id: 'ses_1', title: '初始会话', time: { updated: 1_700_000_000 } }]
+  const mockFetch = async (url) => {
+    if (String(url).endsWith('/api/session')) {
+      sessionFetchCount++
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return currentSessions
+        },
+      }
+    }
+    return { ok: false, status: 404, async json() { return {} } }
+  }
+
+  let latestSessions = []
+  const shell = {
+    setLiveSessions(list) {
+      latestSessions = list
+    },
+    setOpenCodeHandlers() {},
+  }
+
+  let bridge = null
+  try {
+    globalThis.document = mockDoc
+    globalThis.window = mockHostWindow
+    globalThis.location = { origin: 'https://studio.example' }
+    globalThis.EventSource = GuardEventSource
+
+    bridge = mountOpenCodeBridge(root, {
+      config: { opencodeBase: '/yj-studio/opencode' },
+      shell,
+      fetchImpl: mockFetch,
+      pollIntervalMs: 0,
+      sessionCheckIntervalMs: 0,
+    })
+
+    await bridge.ready
+    assert.equal(eventSourceConstructed, 0)
+    assert.equal(sessionFetchCount, 1)
+    assert.equal(latestSessions.length, 1)
+    assert.equal(hostMessageListeners.size, 1)
+
+    const dispatchHostMessage = (ev) => {
+      for (const fn of [...hostMessageListeners]) fn(ev)
+    }
+
+    // Wrong origin is ignored
+    currentSessions = [
+      { id: 'ses_2', title: '新会话', time: { updated: 1_700_000_100 } },
+      { id: 'ses_1', title: '初始会话', time: { updated: 1_700_000_000 } },
+    ]
+    dispatchHostMessage({
+      origin: 'https://evil.example',
+      source: iframeWindow,
+      data: { type: 'yj-studio:session-event', eventType: 'session.created' },
+    })
+
+    // Wrong source is ignored
+    dispatchHostMessage({
+      origin: 'https://studio.example',
+      source: {},
+      data: { type: 'yj-studio:session-event', eventType: 'session.created' },
+    })
+
+    // Wait past debounce window to ensure rejected messages did not trigger fetch
+    await new Promise((r) => setTimeout(r, 360))
+    assert.equal(sessionFetchCount, 1)
+
+    // Valid same-origin iframe message triggers debounced refresh (burst collapses to 1 fetch)
+    dispatchHostMessage({
+      origin: 'https://studio.example',
+      source: iframeWindow,
+      data: { type: 'yj-studio:session-event', eventType: 'session.created' },
+    })
+    dispatchHostMessage({
+      origin: 'https://studio.example',
+      source: iframeWindow,
+      data: { type: 'yj-studio:session-event', eventType: 'session.renamed' },
+    })
+
+    await new Promise((r) => setTimeout(r, 360))
+    assert.equal(sessionFetchCount, 2)
+    assert.equal(latestSessions.length, 2)
+    assert.equal(latestSessions[0].id, 'ses_2')
+
+    bridge.destroy()
+    assert.equal(hostMessageListeners.size, 0)
+  } finally {
+    bridge?.destroy()
+    globalThis.document = prevDoc
+    globalThis.window = prevWin
+    globalThis.location = prevLoc
+    globalThis.EventSource = prevEventSource
+  }
+})

@@ -11,7 +11,7 @@ This document defines the deployment and reverse-proxy contract for hosting **Vi
 VisuHive-Studio is built as a static SPA (`dist/`, Vite `base: './'`) that unifies three workspace tools and a shared collaboration overlay under a **single same-origin portal**:
 
 - **Workspace App Shell** (`src/shell/shell.js`): global top bar, flat/rail sidebar, right tool rail, and responsive mobile navigation.
-- **OpenCode 2.4.4** (`src/opencode/bridge.js`): embedded in a same-origin `<iframe>` with REST/SSE session synchronization and live DOM coordinate bridging (`src/overlay/core/adapter.js`).
+- **OpenCode 2.4.4** (`src/opencode/bridge.js`): embedded in a same-origin `<iframe>` with REST + iframe `postMessage` session synchronization and live DOM coordinate bridging (`src/overlay/core/adapter.js`).
 - **PromptCut Visual Editor** (`src/shell/shell.js`): embedded in a same-origin `<iframe>` bridged over strict `postMessage` (`e.origin === location.origin && e.source === pcFrame.contentWindow`).
 - **Shared Collaboration Overlay** (`src/overlay/`): Shadow DOM (`<yj-overlay>`) hosting the Files panel (`desktop-files` API via `src/overlay/files/remote-fs.js`), real-time presence, viewport eyes, shared cursors, and team chat (`src/overlay/core/transport.js` → `server/collab-server.mjs`).
 
@@ -87,6 +87,8 @@ Configuration is merged from **lowest to highest priority**:
 
 All upstreams must be exposed under the same origin (`<portal-origin>`) so same-origin `<iframe>` DOM bridging, cookies/auth, `postMessage`, `EventSource`, and `WebSocket` connections work without CORS relaxation.
 
+> **HTTP/2 strongly recommended on `<portal-origin>`**: Each open Studio tab keeps at least one SSE stream (`/opencode/api/event`, plus `/collab/events` if WebSocket upgrades are unavailable). Serving `<portal-origin>` over HTTP/2 (`listen 443 ssl http2;` in nginx) multiplexes SSE and API requests over one TCP connection and prevents hitting the browser's 6-connection-per-origin HTTP/1.1 pool limit when opening multiple tabs.
+
 | Service | External Route(s) | Upstream Target | Methods / Protocols | Required Headers & Proxy Behavior | CSP / Security Notes |
 | --- | --- | --- | --- | --- | --- |
 | **Studio UI** | `<portal-prefix>/` or `<portal-prefix>/studio/` | Static root-owned `dist/` | `GET`, `HEAD` | Standard static caching (`immutable` for `assets/*`, `no-cache` for `index.html`) | Apply strict `PAGE_CSP` (see below); `X-Content-Type-Options: nosniff` |
@@ -129,7 +131,7 @@ Why each directive is needed (grounded in the codebase):
 - `GET <portal-prefix>/opencode/api/session`: returns JSON array of sessions (`id`, `title`, `directory`, `time: { created, updated }` or `updatedAt`). When OpenCode is stopped, a `503` JSON response `{ "error": "..." }` displays a non-blocking offline banner with **重试连接** and **在新标签打开** actions.
 - `POST <portal-prefix>/opencode/api/session`: creates a new session and navigates the iframe to it.
 - `GET <portal-prefix>/opencode/api/project` / `GET <portal-prefix>/opencode/api/path`: optional worktree discovery (404 is tolerated gracefully; falls back to session `directory`).
-- `GET <portal-prefix>/opencode/api/event`: optional SSE stream for session changes; on error/503, the bridge closes the stream silently and falls back to 10-second polling while the tab is visible.
+- `GET <portal-prefix>/opencode/api/event`: SSE stream consumed by the embedded OpenCode iframe. To avoid doubling per-tab SSE connections, the Studio host shell (`src/opencode/bridge.js`) does **not** open a second `EventSource` to `/api/event`; instead, the Route A embed patch forwards session lifecycle events to the parent shell via same-origin `postMessage({ type: 'yj-studio:session-event', eventType })`, while stock OpenCode falls back cleanly to 10-second polling while the tab is visible.
 
 ### OpenCode Native Embed & Studio Skin (`opencode-embed/`)
 
