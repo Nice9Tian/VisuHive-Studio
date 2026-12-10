@@ -17,6 +17,7 @@ VisuHive-Studio loads OpenCode in its same-origin iframe with:
   - Expands `[data-slot="session-chat-panel"]` to fill 100% width/height with flush edges.
   - Preserves all collaboration overlay DOM hooks required by `src/overlay/core/adapter.js` (`[data-component="session-turn"]`, `[data-slot="session-timeline-scroll"]`, `[data-slot="session-chat-panel"]`, `[data-component="dock-prompt"]`, `[data-component="session-dropzone"]`).
   - Signals `src/opencode/bridge.js` via `document.documentElement.dataset.embed === 'yj-studio'` to skip its fallback CSS injection and keydown blocker.
+  - Forwards session lifecycle events (`session.created`, `session.updated`, `session.deleted`, `session.renamed`, `session.forked`, `session.moved`, `session.archived`, `session.unarchived`, `session.metadata.updated`) from OpenCode's existing `/api/event` stream to the same-origin parent shell via `postMessage({ type: 'yj-studio:session-event', eventType })`, eliminating the host shell's duplicate SSE connection.
 - **`skin=studio`**:
   - Persisted on `<html data-skin="studio">`.
   - Applies `studio-light` and `studio-dark` (`html[data-skin="studio"][data-color-scheme="dark"]`) CSS token overrides matching VisuHive-Studio's shell palette (`src/shell/shell.css`) and scrollbars.
@@ -33,7 +34,7 @@ Prerequisites: `git`, `python3`, and `bun` (`>= 1.4.4`, matching `VERSION`).
 ./opencode-embed/build.sh
 ```
 
-The script clones the pinned upstream tag into `opencode-embed/work/` (gitignored), verifies the commit SHA, applies `patches/0001-embed-yj-studio-skin.patch`, builds `packages/app`, copies the static output to `opencode-embed/dist/` (gitignored), and verifies compatibility with portal proxy rewrites (`/_assets/`, `BASE_RE`, `HOOK_RE`, `SW_RE`, `yj-studio:theme`, and `data-skin="studio"`).
+The script clones the pinned upstream tag into `opencode-embed/work/` (gitignored), verifies the commit SHA, applies `patches/0001-embed-yj-studio-skin.patch`, builds `packages/app`, copies the static output to `opencode-embed/dist/` (gitignored), and verifies compatibility with portal proxy rewrites (`/_assets/`, `BASE_RE`, `HOOK_RE`, `SW_RE`, `yj-studio:theme`, `yj-studio:session-event`, and `data-skin="studio"`).
 
 ## Rebasing on a Newer OpenCode Release
 

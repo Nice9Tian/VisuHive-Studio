@@ -1,11 +1,10 @@
-// Real OpenCode 2.4.4 same-origin iframe bridge & REST/SSE session synchronization.
+// Real OpenCode 2.4.4 same-origin iframe bridge & session synchronization (REST + iframe postMessage).
 // Pure ES module (CSS is imported in src/main.js) so helpers and bridge logic can be tested directly in Node.
 
 const SESSION_ID_RE = /\/session\/([A-Za-z0-9_-]+)/
 const DEFAULT_POLL_MS = 10_000
 const DEFAULT_SESSION_CHECK_MS = 500
-const SSE_MIN_RETRY_MS = 15_000
-const SSE_MAX_RETRY_MS = 60_000
+const SESSION_EVENT_DEBOUNCE_MS = 300
 const THEME_STORAGE_KEY = 'opencode-color-scheme'
 const EMBED_CHROME_STYLE_ID = 'yj-oc-embed-chrome'
 
@@ -549,7 +548,6 @@ export function mountOpenCodeBridge(
     shell = null,
     initialTheme = 'light',
     fetchImpl = globalThis.fetch,
-    EventSourceImpl = globalThis.EventSource,
     pollIntervalMs = DEFAULT_POLL_MS,
     sessionCheckIntervalMs = DEFAULT_SESSION_CHECK_MS,
   } = {},
@@ -581,10 +579,7 @@ export function mountOpenCodeBridge(
 
   let pollTimer = null
   let sessionCheckTimer = null
-  let sseDebounceTimer = null
-  let eventSource = null
-  let sseRetryAfter = 0
-  let sseBackoffMs = SSE_MIN_RETRY_MS
+  let sessionRefreshDebounceTimer = null
   let detachIframeListeners = () => {}
 
   const sessionListeners = new Set()
@@ -896,65 +891,19 @@ export function mountOpenCodeBridge(
     }
   }
 
-  function closeEventSource() {
-    if (sseDebounceTimer != null) {
-      clearTimeout(sseDebounceTimer)
-      sseDebounceTimer = null
-    }
-    if (eventSource) {
-      try {
-        eventSource.close()
-      } catch {}
-      eventSource = null
+  function clearSessionRefreshDebounce() {
+    if (sessionRefreshDebounceTimer != null) {
+      clearTimeout(sessionRefreshDebounceTimer)
+      sessionRefreshDebounceTimer = null
     }
   }
 
-  function scheduleSseRefresh() {
-    if (destroyed || sseDebounceTimer != null) return
-    sseDebounceTimer = setTimeout(() => {
-      sseDebounceTimer = null
+  function scheduleSessionRefresh() {
+    if (destroyed || sessionRefreshDebounceTimer != null) return
+    sessionRefreshDebounceTimer = setTimeout(() => {
+      sessionRefreshDebounceTimer = null
       refreshSessions()
-    }, 300)
-  }
-
-  function connectEventSource() {
-    if (destroyed || !online || eventSource || typeof EventSourceImpl !== 'function') return
-    if (Date.now() < sseRetryAfter) return
-
-    let es
-    try {
-      es = new EventSourceImpl(`${opencodeBase}/api/event`)
-    } catch {
-      sseRetryAfter = Date.now() + sseBackoffMs
-      sseBackoffMs = Math.min(SSE_MAX_RETRY_MS, sseBackoffMs * 2)
-      return
-    }
-
-    eventSource = es
-    const onEvent = (ev) => {
-      if (destroyed) return
-      sseBackoffMs = SSE_MIN_RETRY_MS
-      let type = typeof ev?.type === 'string' ? ev.type : ''
-      if (typeof ev?.data === 'string' && ev.data) {
-        try {
-          const parsed = JSON.parse(ev.data)
-          if (typeof parsed?.type === 'string') type = parsed.type
-        } catch {}
-      }
-      if (!type || type === 'message' || type.toLowerCase().includes('session')) {
-        scheduleSseRefresh()
-      }
-    }
-
-    es.addEventListener?.('message', onEvent)
-    es.addEventListener?.('session.created', onEvent)
-    es.addEventListener?.('session.updated', onEvent)
-    es.addEventListener?.('session.deleted', onEvent)
-    es.addEventListener?.('error', () => {
-      closeEventSource()
-      sseRetryAfter = Date.now() + sseBackoffMs
-      sseBackoffMs = Math.min(SSE_MAX_RETRY_MS, sseBackoffMs * 2)
-    })
+    }, SESSION_EVENT_DEBOUNCE_MS)
   }
 
   async function fetchProjectInfoOnce() {
@@ -995,7 +944,6 @@ export function mountOpenCodeBridge(
             ? 'OpenCode 服务未运行或暂不可用（503）'
             : `OpenCode 接口异常（HTTP ${res.status}）`
         lastError = await readErrorMessage(res, fallbackMsg)
-        closeEventSource()
         setBanner(lastError)
         pushToShell()
         return { ok: false, sessions, status: res.status, error: lastError }
@@ -1018,7 +966,6 @@ export function mountOpenCodeBridge(
       }
 
       pushToShell()
-      connectEventSource()
       return { ok: true, sessions, status: res.status, error: null }
     } catch {
       if (destroyed) return { ok: false, sessions, status: null, error: null }
@@ -1026,7 +973,6 @@ export function mountOpenCodeBridge(
       loading = false
       lastStatusCode = null
       lastError = '无法连接到 OpenCode 服务'
-      closeEventSource()
       setBanner(lastError)
       pushToShell()
       return { ok: false, sessions, status: null, error: lastError }
@@ -1099,8 +1045,6 @@ export function mountOpenCodeBridge(
   function reload() {
     if (destroyed) return
     projectFetched = false
-    sseRetryAfter = 0
-    sseBackoffMs = SSE_MIN_RETRY_MS
     if (frame) {
       const pathname = readIframePathname()
       rememberRoutePrefix(pathname)
@@ -1183,6 +1127,20 @@ export function mountOpenCodeBridge(
     })
   }
 
+  const onHostMessage = (event) => {
+    if (destroyed) return
+    const expectedOrigin = resolveSameOriginTarget()
+    if (expectedOrigin && event?.origin !== expectedOrigin) return
+    const iframeWin = getWindow()
+    if (!iframeWin || event?.source !== iframeWin) return
+    const data = event?.data
+    if (!data || typeof data !== 'object' || data.type !== 'yj-studio:session-event') return
+    scheduleSessionRefresh()
+  }
+  if (typeof globalThis.window?.addEventListener === 'function') {
+    globalThis.window.addEventListener('message', onHostMessage)
+  }
+
   const onVisibilityChange = () => {
     if (destroyed) return
     if (globalThis.document?.visibilityState !== 'hidden') {
@@ -1256,7 +1214,7 @@ export function mountOpenCodeBridge(
     destroy() {
       if (destroyed) return
       destroyed = true
-      closeEventSource()
+      clearSessionRefreshDebounce()
       detachIframeListeners()
       if (pollTimer != null) {
         clearInterval(pollTimer)
@@ -1265,6 +1223,9 @@ export function mountOpenCodeBridge(
       if (sessionCheckTimer != null) {
         clearInterval(sessionCheckTimer)
         sessionCheckTimer = null
+      }
+      if (typeof globalThis.window?.removeEventListener === 'function') {
+        globalThis.window.removeEventListener('message', onHostMessage)
       }
       if (typeof globalThis.document?.removeEventListener === 'function') {
         globalThis.document.removeEventListener('visibilitychange', onVisibilityChange)
