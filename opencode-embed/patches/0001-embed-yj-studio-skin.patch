@@ -974,10 +974,10 @@ index 00000000..eea8613e
 +  box-shadow: none !important;
 +}
 diff --git a/packages/app/vite.config.ts b/packages/app/vite.config.ts
-index 7eed5fd1..d22f8955 100644
+index 7eed5fd1..6652d516 100644
 --- a/packages/app/vite.config.ts
 +++ b/packages/app/vite.config.ts
-@@ -39,9 +39,57 @@ const testFixtureInput = [
+@@ -39,9 +39,74 @@ const testFixtureInput = [
    "e2e/utils/windows-menu.html",
  ]
  
@@ -998,10 +998,27 @@ index 7eed5fd1..d22f8955 100644
 +      codeSplitting: {
 +        groups: [
 +          {
++            // Keep Vite's preload-helper in its own tiny chunk so yj-portal's exact
++            // `PRELOAD_OLD = "var e=function(e){return`/`+e}"` rewrite matches it.
++            name: "preload-helper",
++            priority: 30,
++            test(id) {
++              return id.includes("preload-helper")
++            },
++          },
++          {
++            name: "i18n-zh",
++            priority: 25,
++            test(id) {
++              return /[\\/]i18n[\\/]zh\.[jt]s$/.test(id)
++            },
++          },
++          {
 +            name: "vendor",
 +            priority: 20,
 +            test(id) {
 +              if (!id.includes("node_modules")) return false
++              if (id.includes("preload-helper")) return false
 +              if (HEAVY_LAZY_RE.test(id)) return false
 +              if (id.includes(".worker")) return false
 +              return true
