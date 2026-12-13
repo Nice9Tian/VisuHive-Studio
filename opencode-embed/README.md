@@ -18,6 +18,13 @@ VisuHive-Studio loads OpenCode in its same-origin iframe with:
   - Preserves all collaboration overlay DOM hooks required by `src/overlay/core/adapter.js` (`[data-component="session-turn"]`, `[data-slot="session-timeline-scroll"]`, `[data-slot="session-chat-panel"]`, `[data-component="dock-prompt"]`, `[data-component="session-dropzone"]`).
   - Signals `src/opencode/bridge.js` via `document.documentElement.dataset.embed === 'yj-studio'` to skip its fallback CSS injection and keydown blocker.
   - Forwards session lifecycle events (`session.created`, `session.updated`, `session.deleted`, `session.renamed`, `session.forked`, `session.moved`, `session.archived`, `session.unarchived`, `session.metadata.updated`) from OpenCode's existing `/api/event` stream to the same-origin parent shell via `postMessage({ type: 'yj-studio:session-event', eventType })`, eliminating the host shell's duplicate SSE connection.
+  - Exposes an in-place SPA session navigation bridge (`EmbedNavigationBridge` in `packages/app/src/runtime/embed.ts`, mounted inside the Solid Router root in `packages/app/src/app.tsx`):
+    - Posts `{ type: 'yj-studio:ready', routePrefix }` to `window.parent` (strictly `window.location.origin`) once mounted.
+    - Listens for same-origin `{ type: 'yj-studio:navigate', sessionId }` messages, navigates in-place via `useNavigate()` to `/server/<encodedServerKey>/session/<sessionId>` (no full iframe reload), and replies with `{ type: 'yj-studio:navigated', sessionId, pathname }`.
+- **Mobile / weak-network resilience**:
+  - Consolidates Rolldown/Vite JS chunks (`vendor`, `session`, `app-core`) and disables CSS code-splitting (`cssCodeSplit: false`) in `packages/app/vite.config.ts` so initial + session load fires only a handful of asset requests (down from 190+) while keeping Shiki grammars, Office WASM, `ghostty-web`, non-en/zh locales, themes, and web workers lazy.
+  - Increases SSE `/api/event` `connectTimeout` from 2s to 15s and replaces fixed 1s reconnects with jittered exponential backoff (1s -> 2s -> 4s -> 8s -> max 15s, reset on >=1s stable connection, `online`, or foreground resume) in `packages/client/src/solid/connection.ts`.
+  - Handles `vite:preloadError` with `sessionStorage`-bounded recovery (`installPreloadErrorRecovery` in `packages/app/src/runtime/embed.ts`) so transient 500/network drops do not trap users on the crash screen.
 - **`skin=studio`**:
   - Persisted on `<html data-skin="studio">`.
   - Applies `studio-light` and `studio-dark` (`html[data-skin="studio"][data-color-scheme="dark"]`) CSS token overrides matching VisuHive-Studio's shell palette (`src/shell/shell.css`) and scrollbars.
@@ -34,7 +41,7 @@ Prerequisites: `git`, `python3`, and `bun` (`>= 1.4.4`, matching `VERSION`).
 ./opencode-embed/build.sh
 ```
 
-The script clones the pinned upstream tag into `opencode-embed/work/` (gitignored), verifies the commit SHA, applies `patches/0001-embed-yj-studio-skin.patch`, builds `packages/app`, copies the static output to `opencode-embed/dist/` (gitignored), and verifies compatibility with portal proxy rewrites (`/_assets/`, `BASE_RE`, `HOOK_RE`, `SW_RE`, `yj-studio:theme`, `yj-studio:session-event`, and `data-skin="studio"`).
+The script clones the pinned upstream tag into `opencode-embed/work/` (gitignored), verifies the commit SHA, applies `patches/0001-embed-yj-studio-skin.patch`, builds `packages/app`, copies the static output to `opencode-embed/dist/` (gitignored), and verifies compatibility with portal proxy rewrites (`/_assets/`, `BASE_RE`, `HOOK_RE`, `SW_RE`, `yj-studio:theme`, `yj-studio:session-event`, `yj-studio:navigate`, `vite:preloadError`, and `data-skin="studio"`).
 
 ## Rebasing on a Newer OpenCode Release
 

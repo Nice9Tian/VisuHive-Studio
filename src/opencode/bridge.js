@@ -4,6 +4,7 @@
 const SESSION_ID_RE = /\/session\/([A-Za-z0-9_-]+)/
 const DEFAULT_POLL_MS = 10_000
 const DEFAULT_SESSION_CHECK_MS = 500
+const DEFAULT_SPA_NAV_FALLBACK_MS = 2_500
 const SESSION_EVENT_DEBOUNCE_MS = 300
 const THEME_STORAGE_KEY = 'opencode-color-scheme'
 const EMBED_CHROME_STYLE_ID = 'yj-oc-embed-chrome'
@@ -547,9 +548,11 @@ export function mountOpenCodeBridge(
     config = null,
     shell = null,
     initialTheme = 'light',
+    deferMount = Boolean(shell?.isMobileList),
     fetchImpl = globalThis.fetch,
     pollIntervalMs = DEFAULT_POLL_MS,
     sessionCheckIntervalMs = DEFAULT_SESSION_CHECK_MS,
+    spaNavFallbackMs = DEFAULT_SPA_NAV_FALLBACK_MS,
   } = {},
 ) {
   const opencodeBase = normalizeBase(config?.opencodeBase)
@@ -558,6 +561,10 @@ export function mountOpenCodeBridge(
 
   let destroyed = false
   let frame = null
+  let frameMounted = false
+  let nativeNavReady = false
+  let spaNavTargetId = null
+  let spaNavFallbackTimer = null
   let titlebarEl = null
   let titlebarTextEl = null
   let bannerEl = null
@@ -706,7 +713,10 @@ export function mountOpenCodeBridge(
     frame.className = 'yj-oc-frame'
     frame.title = 'OpenCode'
     frame.setAttribute('allow', 'clipboard-read; clipboard-write')
-    frame.src = appendEmbedParams(rootUrl, currentThemePref)
+    if (!deferMount) {
+      frameMounted = true
+      frame.src = appendEmbedParams(rootUrl, currentThemePref)
+    }
 
     wrap.appendChild(titlebarEl)
     wrap.appendChild(bannerEl)
@@ -759,6 +769,7 @@ export function mountOpenCodeBridge(
   }
 
   function syncThemeToIframe(scheme = currentThemePref) {
+    if (!frameMounted) return
     const resolved = resolveColorScheme(scheme)
     try {
       const doc = getDocument()
@@ -812,7 +823,118 @@ export function mountOpenCodeBridge(
     return ''
   }
 
+  function clearSpaNavFallback() {
+    if (spaNavFallbackTimer != null) {
+      clearTimeout(spaNavFallbackTimer)
+      spaNavFallbackTimer = null
+    }
+    spaNavTargetId = null
+  }
+
+  function assignSessionUrl(sid) {
+    if (!frame) return true
+    const pathname = frameMounted ? readIframePathname() : ''
+    if (pathname) {
+      rememberRoutePrefix(pathname)
+    }
+    if (!knownRoutePrefix && frameMounted) {
+      discoverRoutePrefixFromDom()
+    }
+    const targetUrl = buildSessionUrl(opencodeBase, sid, pathname, {
+      fallbackPrefix: knownRoutePrefix,
+      serverUrl: resolveDefaultServerUrl(opencodeBase, getWindow()),
+      embedTheme: currentThemePref,
+    })
+    if (!targetUrl) {
+      return false
+    }
+
+    clearSpaNavFallback()
+    nativeNavReady = false
+    const wasMounted = frameMounted
+    frameMounted = true
+    if (!wasMounted) {
+      frame.src = targetUrl
+      return true
+    }
+
+    try {
+      if (frame.contentWindow?.location?.assign) {
+        frame.contentWindow.location.assign(targetUrl)
+      } else {
+        frame.src = targetUrl
+      }
+    } catch {
+      frame.src = targetUrl
+    }
+    return true
+  }
+
+  function ensureMounted() {
+    if (destroyed || !frame || frameMounted) return false
+    clearSpaNavFallback()
+    nativeNavReady = false
+    frameMounted = true
+    let target = appendEmbedParams(rootUrl, currentThemePref)
+    if (currentSessionId) {
+      const sessionUrl = buildSessionUrl(opencodeBase, currentSessionId, '', {
+        fallbackPrefix: knownRoutePrefix,
+        serverUrl: resolveDefaultServerUrl(opencodeBase, getWindow()),
+        embedTheme: currentThemePref,
+      })
+      if (sessionUrl) {
+        target = sessionUrl
+        pendingSessionId = null
+      } else {
+        pendingSessionId = currentSessionId
+      }
+    }
+    frame.src = target
+    return true
+  }
+
   function navigateToSession(sid) {
+    if (!frame) return true
+
+    // Deferred/lazy mobile mount: load the target session URL directly on first open (no double load).
+    if (!frameMounted) {
+      if (assignSessionUrl(sid)) {
+        return true
+      }
+      ensureMounted()
+      return false
+    }
+
+    // Native Route A SPA navigation via same-origin postMessage (zero iframe reload).
+    if (nativeNavReady) {
+      const win = getWindow()
+      const targetOrigin = resolveSameOriginTarget()
+      if (targetOrigin && typeof win?.postMessage === 'function') {
+        clearSpaNavFallback()
+        spaNavTargetId = sid
+        try {
+          win.postMessage({ type: 'yj-studio:navigate', sessionId: sid }, targetOrigin)
+          if (spaNavFallbackMs > 0) {
+            spaNavFallbackTimer = setTimeout(() => {
+              spaNavFallbackTimer = null
+              if (destroyed || spaNavTargetId !== sid) return
+              const cur = parseOpenCodeSessionId(readIframePathname())
+              if (cur === sid) {
+                spaNavTargetId = null
+                return
+              }
+              spaNavTargetId = null
+              nativeNavReady = false
+              assignSessionUrl(sid)
+            }, spaNavFallbackMs)
+          }
+          return true
+        } catch {
+          clearSpaNavFallback()
+        }
+      }
+    }
+
     try {
       const doc = getDocument()
       if (doc?.querySelectorAll) {
@@ -828,36 +950,11 @@ export function mountOpenCodeBridge(
       }
     } catch {}
 
-    if (!frame) return true
-
-    const pathname = readIframePathname()
-    rememberRoutePrefix(pathname)
-    if (!knownRoutePrefix) {
-      discoverRoutePrefixFromDom()
-    }
-    const targetUrl = buildSessionUrl(opencodeBase, sid, pathname, {
-      fallbackPrefix: knownRoutePrefix,
-      serverUrl: resolveDefaultServerUrl(opencodeBase, getWindow()),
-      embedTheme: currentThemePref,
-    })
-    if (!targetUrl) {
-      return false
-    }
-
-    try {
-      if (frame.contentWindow?.location?.assign) {
-        frame.contentWindow.location.assign(targetUrl)
-      } else {
-        frame.src = targetUrl
-      }
-    } catch {
-      frame.src = targetUrl
-    }
-    return true
+    return assignSessionUrl(sid)
   }
 
   function checkSessionChange() {
-    if (destroyed) return
+    if (destroyed || !frameMounted) return
     injectEmbedChromeStyle(getDocument())
     const pathname = readIframePathname()
     rememberRoutePrefix(pathname)
@@ -866,6 +963,14 @@ export function mountOpenCodeBridge(
     }
 
     const detected = parseOpenCodeSessionId(pathname)
+    if (spaNavTargetId) {
+      if (detected === spaNavTargetId) {
+        clearSpaNavFallback()
+      } else {
+        return
+      }
+    }
+
     if (pendingSessionId) {
       if (detected === pendingSessionId) {
         pendingSessionId = null
@@ -1045,10 +1150,13 @@ export function mountOpenCodeBridge(
   function reload() {
     if (destroyed) return
     projectFetched = false
-    if (frame) {
-      const pathname = readIframePathname()
-      rememberRoutePrefix(pathname)
-      if (!knownRoutePrefix) {
+    clearSpaNavFallback()
+    if (frame && (frameMounted || !shell?.isMobileList)) {
+      const pathname = frameMounted ? readIframePathname() : ''
+      if (pathname) {
+        rememberRoutePrefix(pathname)
+      }
+      if (!knownRoutePrefix && frameMounted) {
         discoverRoutePrefixFromDom()
       }
       let target = appendEmbedParams(rootUrl, currentThemePref)
@@ -1067,6 +1175,8 @@ export function mountOpenCodeBridge(
       } else {
         pendingSessionId = null
       }
+      nativeNavReady = false
+      frameMounted = true
       frame.src = target
     }
     refreshSessions()
@@ -1074,7 +1184,7 @@ export function mountOpenCodeBridge(
 
   if (frame) {
     frame.addEventListener('load', () => {
-      if (destroyed) return
+      if (destroyed || !frameMounted) return
       detachIframeListeners()
       syncThemeToIframe()
       const doc = getDocument()
@@ -1083,6 +1193,9 @@ export function mountOpenCodeBridge(
       try {
         const win = frame.contentWindow
         const onNav = () => checkSessionChange()
+        const onPageHide = () => {
+          nativeNavReady = false
+        }
         const onKeyDown = (event) => {
           if (isNativeEmbedDocument(getDocument())) return
           if (isBlockedOpenCodeShortcut(event)) {
@@ -1095,6 +1208,7 @@ export function mountOpenCodeBridge(
         if (win?.addEventListener) {
           win.addEventListener('popstate', onNav)
           win.addEventListener('hashchange', onNav)
+          win.addEventListener('pagehide', onPageHide)
           if (!nativeEmbed) {
             win.addEventListener('keydown', onKeyDown, true)
           }
@@ -1102,6 +1216,7 @@ export function mountOpenCodeBridge(
             try {
               win.removeEventListener('popstate', onNav)
               win.removeEventListener('hashchange', onNav)
+              win.removeEventListener('pagehide', onPageHide)
               if (!nativeEmbed) {
                 win.removeEventListener('keydown', onKeyDown, true)
               }
@@ -1134,8 +1249,66 @@ export function mountOpenCodeBridge(
     const iframeWin = getWindow()
     if (!iframeWin || event?.source !== iframeWin) return
     const data = event?.data
-    if (!data || typeof data !== 'object' || data.type !== 'yj-studio:session-event') return
-    scheduleSessionRefresh()
+    if (!data || typeof data !== 'object') return
+
+    if (data.type === 'yj-studio:session-event') {
+      scheduleSessionRefresh()
+      return
+    }
+
+    if (data.type === 'yj-studio:ready') {
+      nativeNavReady = true
+      frameMounted = true
+      if (typeof data.routePrefix === 'string' && data.routePrefix.trim()) {
+        const extracted = rememberRoutePrefix(data.routePrefix)
+        if (!extracted) {
+          const clean = data.routePrefix.trim().replace(/^\/+|\/+$/g, '')
+          if (clean) knownRoutePrefix = clean
+        }
+      }
+      syncThemeToIframe()
+      if (pendingSessionId) {
+        const targetSid = pendingSessionId
+        if (navigateToSession(targetSid)) {
+          pendingSessionId = null
+        }
+      }
+      return
+    }
+
+    if (data.type === 'yj-studio:navigated') {
+      nativeNavReady = true
+      frameMounted = true
+      clearSpaNavFallback()
+      if (typeof data.pathname === 'string' && data.pathname.trim()) {
+        rememberRoutePrefix(data.pathname)
+      }
+      let navSessionId = null
+      if (typeof data.sessionId === 'string' && data.sessionId.trim()) {
+        navSessionId = data.sessionId.trim()
+      } else if (data.sessionId === null) {
+        navSessionId = null
+      } else if (typeof data.pathname === 'string') {
+        navSessionId = parseOpenCodeSessionId(data.pathname)
+      }
+
+      if (pendingSessionId) {
+        if (navSessionId === pendingSessionId || (navSessionId && navSessionId !== currentSessionId)) {
+          pendingSessionId = null
+        }
+      }
+
+      if (navSessionId !== currentSessionId) {
+        currentSessionId = navSessionId
+        if (!projectPath) {
+          projectPath = extractProjectPath(null, sessions, currentSessionId)
+        }
+        pushToShell()
+        notifySessionListeners(currentSessionId)
+      } else {
+        updateTitleBar()
+      }
+    }
   }
   if (typeof globalThis.window?.addEventListener === 'function') {
     globalThis.window.addEventListener('message', onHostMessage)
@@ -1172,6 +1345,7 @@ export function mountOpenCodeBridge(
     onSelectSession: openSession,
     onNewSession: () => createSession(),
     onReload: reload,
+    onEnsureMounted: ensureMounted,
   })
 
   // Initial sync
@@ -1183,10 +1357,12 @@ export function mountOpenCodeBridge(
     refreshSessions,
     createSession,
     openSession,
+    ensureMounted,
     syncTheme,
     getFrame,
     getDocument,
     getWindow,
+    isMounted: () => frameMounted,
     getSessionId: () => currentSessionId,
     getSessionTitle: (id) => {
       const target = id || currentSessionId
@@ -1214,6 +1390,7 @@ export function mountOpenCodeBridge(
     destroy() {
       if (destroyed) return
       destroyed = true
+      clearSpaNavFallback()
       clearSessionRefreshDebounce()
       detachIframeListeners()
       if (pollTimer != null) {

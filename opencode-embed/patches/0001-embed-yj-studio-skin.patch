@@ -37,14 +37,14 @@ index 1c1795d1..b72fa0a6 100644
    if (themeId === "oc-2") return
  
 diff --git a/packages/app/src/app.tsx b/packages/app/src/app.tsx
-index 4af7e15e..86aba67a 100644
+index 4af7e15e..cccfc868 100644
 --- a/packages/app/src/app.tsx
 +++ b/packages/app/src/app.tsx
 @@ -33,6 +33,7 @@ import { ErrorPage } from "@/shell/errors/error"
  import { AppRoutes, File, preloadRoute } from "@/shell/routes/routes"
  import { PluginRoot } from "@/runtime/plugin/root"
  import { baseRouter } from "@/runtime/platform/base-path-router"
-+import { EmbedThemeBridge } from "@/runtime/embed"
++import { EmbedNavigationBridge, EmbedThemeBridge } from "@/runtime/embed"
  
  export { preloadRoute }
  
@@ -56,17 +56,26 @@ index 4af7e15e..86aba67a 100644
          <LanguageProvider locale={props.locale} onNativeTranslations={props.onNativeTranslations}>
            <UiI18nBridge>
              <ErrorBoundary
+@@ -118,6 +120,7 @@ export function AppInterface(props: {
+         <SessionTitleRegeneratorProvider>
+           <ProjectIconsProvider>
+             <BodyTypography />
++            <EmbedNavigationBridge />
+             <CommandProvider>
+               <DesktopCommands />
+               <VoiceProvider>
 diff --git a/packages/app/src/entry.tsx b/packages/app/src/entry.tsx
-index f9a06a0f..753aacad 100644
+index f9a06a0f..090d0f99 100644
 --- a/packages/app/src/entry.tsx
 +++ b/packages/app/src/entry.tsx
-@@ -14,6 +14,9 @@ import zh from "@/runtime/i18n/zh"
+@@ -14,6 +14,10 @@ import zh from "@/runtime/i18n/zh"
  import { authFromToken } from "@/runtime/server/api"
  import pkg from "../package.json"
  import { ServerConnection } from "@/runtime/server/registry"
-+import { initEmbedMode } from "@/runtime/embed"
++import { initEmbedMode, installPreloadErrorRecovery } from "@/runtime/embed"
 +
 +initEmbedMode()
++installPreloadErrorRecovery()
  
  const getLocale = () => {
    if (typeof navigator === "undefined") return "en" as const
@@ -84,22 +93,32 @@ index 03ce8f53..445b57ca 100644
     restyles the viewport alone instead of every row inside it. */
 diff --git a/packages/app/src/runtime/embed.ts b/packages/app/src/runtime/embed.ts
 new file mode 100644
-index 00000000..5348e285
+index 00000000..5630e3ab
 --- /dev/null
 +++ b/packages/app/src/runtime/embed.ts
-@@ -0,0 +1,172 @@
+@@ -0,0 +1,338 @@
 +import { onCleanup, onMount } from "solid-js"
++import { useLocation, useNavigate } from "@solidjs/router"
 +import { useTheme } from "@opencode/ui/theme/context"
++import { base64Encode } from "@opencode/util/encode"
++import { withBasePath } from "@/runtime/platform/base-path"
++import { ServerConnection, useServers } from "@/runtime/server/registry"
 +
 +export const EMBED_ID = "yj-studio"
 +export const STUDIO_SKIN_ID = "studio"
 +const COLOR_SCHEME_KEY = "opencode-color-scheme"
++const PRELOAD_RETRY_KEY = "oc-preload-retry"
++const PRELOAD_RETRY_WINDOW_MS = 60_000
++const MAX_PRELOAD_RETRIES = 2
 +
 +let initialized = false
 +let embedActive = false
 +let skinActive = false
 +let initialTheme: "light" | "dark" | null = null
 +let hotkeyGuardInstalled = false
++let preloadGuardInstalled = false
++let preloadReloadScheduled = false
++let memoryPreloadRetry = { count: 0, ts: 0 }
 +
 +function readInitialParams() {
 +  if (typeof window === "undefined" || typeof document === "undefined") return
@@ -259,6 +278,162 @@ index 00000000..5348e285
 +  try {
 +    window.parent.postMessage({ type: "yj-studio:session-event", eventType }, window.location.origin)
 +  } catch {}
++}
++
++function readPreloadRetryState(now: number): { count: number; ts: number } {
++  try {
++    const raw = window.sessionStorage.getItem(PRELOAD_RETRY_KEY)
++    if (raw) {
++      const parsed = JSON.parse(raw)
++      if (parsed && typeof parsed.count === "number" && typeof parsed.ts === "number") {
++        if (now - parsed.ts <= PRELOAD_RETRY_WINDOW_MS) {
++          return { count: parsed.count, ts: parsed.ts }
++        }
++      }
++    }
++  } catch {}
++  if (now - memoryPreloadRetry.ts <= PRELOAD_RETRY_WINDOW_MS) {
++    return { ...memoryPreloadRetry }
++  }
++  return { count: 0, ts: now }
++}
++
++function writePreloadRetryState(state: { count: number; ts: number }) {
++  memoryPreloadRetry = state
++  try {
++    window.sessionStorage.setItem(PRELOAD_RETRY_KEY, JSON.stringify(state))
++  } catch {}
++}
++
++/**
++ * Recover gracefully from transient Vite chunk/CSS preload failures on weak networks
++ * (e.g. HTTP 500 or connection drop) with a sessionStorage-bounded reload.
++ */
++export function installPreloadErrorRecovery() {
++  if (preloadGuardInstalled) return
++  preloadGuardInstalled = true
++  if (typeof window === "undefined") return
++
++  window.addEventListener("vite:preloadError", (event) => {
++    if (preloadReloadScheduled) {
++      event.preventDefault()
++      return
++    }
++    const now = Date.now()
++    const state = readPreloadRetryState(now)
++    if (state.count >= MAX_PRELOAD_RETRIES) return
++
++    event.preventDefault()
++    preloadReloadScheduled = true
++    const nextCount = state.count + 1
++    writePreloadRetryState({ count: nextCount, ts: now })
++
++    const baseDelay = nextCount === 1 ? 800 : 2_000
++    const delay = Math.round(baseDelay * (0.85 + Math.random() * 0.3))
++    const triggerReload = () => {
++      try {
++        window.location.reload()
++      } catch {}
++    }
++
++    if (typeof navigator !== "undefined" && navigator.onLine === false) {
++      let done = false
++      const onOnline = () => {
++        if (done) return
++        done = true
++        window.removeEventListener("online", onOnline)
++        setTimeout(triggerReload, 300)
++      }
++      window.addEventListener("online", onOnline, { once: true })
++      setTimeout(() => {
++        if (done) return
++        done = true
++        window.removeEventListener("online", onOnline)
++        triggerReload()
++      }, 10_000)
++      return
++    }
++
++    setTimeout(triggerReload, delay)
++  })
++}
++
++function extractEncodedServerKeyFromPath(pathname: string): string {
++  const match = pathname.match(/^\/?server\/([^/]+)(?:\/|$)/)
++  return match && match[1] ? match[1] : ""
++}
++
++/**
++ * In-place SPA session navigation bridge for VisuHive-Studio embed mode.
++ * Announces readiness with the active `server/<encodedServerKey>` routePrefix
++ * and handles `{ type: "yj-studio:navigate", sessionId }` via Solid Router
++ * without triggering a full iframe reload.
++ */
++export function EmbedNavigationBridge() {
++  const navigate = useNavigate()
++  const location = useLocation()
++  const servers = useServers()
++
++  const resolveEncodedServerKey = (fallbackPrefix?: string): string => {
++    const fromPath = extractEncodedServerKeyFromPath(location.pathname)
++    if (fromPath) return fromPath
++
++    const current = servers.list.find(servers.current) ?? servers.list[0]
++    if (current) {
++      try {
++        return base64Encode(ServerConnection.key(current))
++      } catch {}
++    }
++
++    if (typeof fallbackPrefix === "string") {
++      const fromFallback = extractEncodedServerKeyFromPath(fallbackPrefix.trim())
++      if (fromFallback) return fromFallback
++    }
++    return ""
++  }
++
++  onMount(() => {
++    if (!isYjStudioEmbed()) return
++    if (typeof window === "undefined" || !window.parent || window.parent === window) return
++
++    const initialServerKey = resolveEncodedServerKey()
++    const routePrefix = initialServerKey ? `server/${initialServerKey}` : ""
++    try {
++      window.parent.postMessage({ type: "yj-studio:ready", routePrefix }, window.location.origin)
++    } catch {}
++
++    const onMessage = (event: MessageEvent) => {
++      if (event.origin !== window.location.origin) return
++      const data = event.data
++      if (!data || typeof data !== "object" || data.type !== "yj-studio:navigate") return
++      const sessionId = typeof data.sessionId === "string" ? data.sessionId.trim() : ""
++      if (!sessionId) return
++
++      const encodedServerKey = resolveEncodedServerKey(
++        typeof data.routePrefix === "string" ? data.routePrefix : undefined,
++      )
++      if (!encodedServerKey) return
++
++      const encodedId = encodeURIComponent(sessionId)
++      const targetAppPath = `/server/${encodedServerKey}/session/${encodedId}`
++      navigate(targetAppPath)
++
++      const browserPathname = window.location.pathname.includes(`/session/${encodedId}`)
++        ? window.location.pathname
++        : withBasePath(targetAppPath)
++      try {
++        window.parent.postMessage(
++          { type: "yj-studio:navigated", sessionId, pathname: browserPathname },
++          window.location.origin,
++        )
++      } catch {}
++    }
++
++    window.addEventListener("message", onMessage)
++    onCleanup(() => window.removeEventListener("message", onMessage))
++  })
++
++  return null
 +}
 diff --git a/packages/app/src/runtime/server/client.tsx b/packages/app/src/runtime/server/client.tsx
 index 6a24438c..22442c04 100644
@@ -798,3 +973,200 @@ index 00000000..eea8613e
 +  border-radius: 0 !important;
 +  box-shadow: none !important;
 +}
+diff --git a/packages/app/vite.config.ts b/packages/app/vite.config.ts
+index 7eed5fd1..d22f8955 100644
+--- a/packages/app/vite.config.ts
++++ b/packages/app/vite.config.ts
+@@ -39,9 +39,57 @@ const testFixtureInput = [
+   "e2e/utils/windows-menu.html",
+ ]
+ 
+-const build: UserConfig["build"] = { assetsDir: "_assets", target: "esnext", sourcemap: true }
++const HEAVY_LAZY_RE =
++  /[\\/]node_modules[\\/].*?(?:@shikijs|shiki|@pierre[\\/+]highlights|@pierre[\\/+]trees|@betteroffice|ghostty-web|qr-scanner|mermaid|pele|@sentry|katex|pdfjs|vscode-oniguruma|onig|cytoscape|elkjs|dagre)/
++const WORKER_OR_LAZY_LOCAL_RE =
++  /\.worker(?:\.[a-z]+)?$|[\\/]i18n[\\/](?!en\.|zh\.|language\.)|[\\/]theme[\\/]themes[\\/](?!oc-2\.)|[\\/]components[\\/]file-icons[\\/]|[\\/]assets[\\/]icons[\\/]file-types[\\/]|[\\/]packages[\\/](?:gui-plugins[\\/]|app[\\/]src[\\/](?:settings|automations|servers[\\/]connect|lab)[\\/])/
+ 
+-if (process.env.VITE_OPENCODE_TEST_FIXTURES === "1") build.rolldownOptions = { input: testFixtureInput }
++const build: UserConfig["build"] = {
++  assetsDir: "_assets",
++  target: "esnext",
++  sourcemap: Boolean(sentry),
++  cssCodeSplit: false,
++  rolldownOptions: {
++    output: {
++      codeSplitting: {
++        groups: [
++          {
++            name: "vendor",
++            priority: 20,
++            test(id) {
++              if (!id.includes("node_modules")) return false
++              if (HEAVY_LAZY_RE.test(id)) return false
++              if (id.includes(".worker")) return false
++              return true
++            },
++          },
++          {
++            name: "session",
++            priority: 15,
++            test(id) {
++              if (id.includes("node_modules")) return false
++              if (WORKER_OR_LAZY_LOCAL_RE.test(id)) return false
++              return /[\\/]packages[\\/](?:app[\\/]src[\\/]session|session-ui)[\\/]/.test(id)
++            },
++          },
++          {
++            name: "app-core",
++            priority: 10,
++            test(id) {
++              if (id.includes("node_modules")) return false
++              if (WORKER_OR_LAZY_LOCAL_RE.test(id)) return false
++              return /[\\/]packages[\\/](?:app[\\/]src|ui|client|schema|util|plugin)[\\/]/.test(id)
++            },
++          },
++        ],
++      },
++    },
++  },
++}
++
++if (process.env.VITE_OPENCODE_TEST_FIXTURES === "1") {
++  build.rolldownOptions = { ...build.rolldownOptions, input: testFixtureInput }
++}
+ 
+ export default defineConfig({
+   // SAFETY: the plugins are typed against the different Vite versions their packages depend on, but all of them only
+diff --git a/packages/client/src/solid/connection.ts b/packages/client/src/solid/connection.ts
+index 01e6b75b..4bd0c744 100644
+--- a/packages/client/src/solid/connection.ts
++++ b/packages/client/src/solid/connection.ts
+@@ -29,8 +29,10 @@ export type ClientConnectionOptions = {
+   }
+ }
+ 
+-const connectTimeout = 2_000
+-const reconnectDelay = 1_000
++const connectTimeout = 15_000
++const reconnectBaseDelay = 1_000
++const reconnectMaxDelay = 15_000
++const stableConnectionMs = 1_000
+ const connectionHistoryLimit = 50
+ export const defaultIdleTimeout = 45_000
+ // Longer than one server keepalive interval: a stream that is silent this long when the page
+@@ -56,6 +58,8 @@ export function createClientConnection(initialApi: OpenCodeClient, options: Clie
+   let generation = 0
+   let lastActivity = 0
+   let forced = false
++  let resetBackoff = false
++  let backoffWake: (() => void) | undefined
+ 
+   function record(status: ClientConnectionEvent["data"]["status"], attempt: number, error?: string) {
+     history.push({ type: "client.connection", created: Date.now(), data: { status, attempt, error } })
+@@ -155,7 +159,7 @@ export function createClientConnection(initialApi: OpenCodeClient, options: Clie
+       const result = await connect(controller.signal, attempt)
+       abort.signal.removeEventListener("abort", cancel)
+       if (abort.signal.aborted || !started || generation !== active) return
+-      if (result.connectedAt !== undefined && Date.now() - result.connectedAt >= reconnectDelay) attempt = 0
++      if (result.connectedAt !== undefined && Date.now() - result.connectedAt >= stableConnectionMs) attempt = 0
+       attempt += 1
+       const message = errorMessage(result.error)
+       record("disconnected", attempt, message)
+@@ -173,12 +177,23 @@ export function createClientConnection(initialApi: OpenCodeClient, options: Clie
+           if (attempt === 1) continue
+         }
+       }
++      if (resetBackoff) {
++        resetBackoff = false
++        attempt = 0
++      }
+       // A deliberate resync already knows the old socket is gone; reconnect without backing off.
+       if (forced) {
+         forced = false
+         continue
+       }
+-      await wait(reconnectDelay, controller.signal)
++      await wait(reconnectBackoff(attempt), controller.signal, (wake) => {
++        backoffWake = wake
++      })
++      backoffWake = undefined
++      if (resetBackoff) {
++        resetBackoff = false
++        attempt = 0
++      }
+     }
+   }
+ 
+@@ -186,6 +201,7 @@ export function createClientConnection(initialApi: OpenCodeClient, options: Clie
+     if (started) return run
+     started = true
+     forced = false
++    resetBackoff = false
+     const active = ++generation
+     const previous = run
+     const current = (async () => {
+@@ -213,9 +229,25 @@ export function createClientConnection(initialApi: OpenCodeClient, options: Clie
+     if (!started || connection.status !== "connected") return
+     options.log?.info?.("event stream resync", { reason, idle: Date.now() - lastActivity })
+     forced = true
++    resetBackoff = true
+     current?.abort(new Error(reason))
+   }
+ 
++  function wakeAndReset(reason: string) {
++    if (!started) return
++    resetBackoff = true
++    if (connection.status === "connected") {
++      resync(reason)
++      return
++    }
++    if (backoffWake) {
++      options.log?.info?.("event stream backoff reset", { reason })
++      const wake = backoffWake
++      backoffWake = undefined
++      wake()
++    }
++  }
++
+   if (options.pageLifecycle) {
+     const pagehide = () => stop()
+     const pageshow = () => void start()
+@@ -223,10 +255,14 @@ export function createClientConnection(initialApi: OpenCodeClient, options: Clie
+     // dies while the page is suspended, and the browser may never report that on the hung read.
+     const visibility = () => {
+       if (document.visibilityState !== "visible") return
++      if (connection.status !== "connected") {
++        wakeAndReset("Page returned to the foreground while reconnecting")
++        return
++      }
+       if (Date.now() - lastActivity < foregroundIdleThreshold) return
+       resync("Page returned to the foreground after the event stream went quiet")
+     }
+-    const online = () => resync("Network connection restored")
++    const online = () => wakeAndReset("Network connection restored")
+     window.addEventListener("pagehide", pagehide)
+     window.addEventListener("pageshow", pageshow)
+     window.addEventListener("online", online)
+@@ -264,11 +300,21 @@ function errorMessage(error: unknown) {
+   return String(error)
+ }
+ 
+-function wait(delay: number, signal: AbortSignal) {
++function reconnectBackoff(attempt: number) {
++  const exp = Math.min(reconnectMaxDelay, reconnectBaseDelay * 2 ** Math.max(0, attempt - 1))
++  const jitter = 0.8 + Math.random() * 0.4
++  return Math.min(reconnectMaxDelay, Math.round(exp * jitter))
++}
++
++function wait(delay: number, signal: AbortSignal, onWake?: (wake: () => void) => void) {
+   return new Promise<void>((resolve) => {
++    let settled = false
+     const timer = setTimeout(done, delay)
+     signal.addEventListener("abort", done, { once: true })
++    onWake?.(done)
+     function done() {
++      if (settled) return
++      settled = true
+       clearTimeout(timer)
+       signal.removeEventListener("abort", done)
+       resolve()

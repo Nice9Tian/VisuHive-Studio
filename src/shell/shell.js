@@ -484,6 +484,15 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
     onSelectSession: null,
     onNewSession: null,
     onReload: null,
+    onEnsureMounted: null,
+  }
+  let deferringOpenCodeMount = false
+
+  function maybeEnsureOpenCodeMounted() {
+    if (deferringOpenCodeMount) return
+    if (activeTool === 'opencode' && (!isMobile() || (!filesOpen && mobileViewState.opencode !== 'list'))) {
+      openCodeHandlers.onEnsureMounted?.()
+    }
   }
 
   const activeSessions = () => (liveSessionsEnabled ? liveSessions : sessions)
@@ -766,6 +775,7 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
     navIconEl.innerHTML = svg(navMode === 'flat' ? 'collapse' : 'expand')
     navCycleBtn.title = navMode === 'flat' ? '收起为紧凑图标栏' : '展开平铺侧边栏'
     syncMobileTabs()
+    maybeEnsureOpenCodeMounted()
     postInsetsToPromptCut()
   }
 
@@ -1158,34 +1168,41 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
   }
   window.addEventListener('message', onMessage)
 
-  function setTool(next, { updateUrl = true, openDetail = false } = {}) {
+  function setTool(next, { updateUrl = true, openDetail = false, deferOpenCodeMount = false } = {}) {
     if (!VALID_TOOLS.includes(next)) return
-    if (openDetail && next in mobileViewState) mobileViewState[next] = 'detail'
-    activeTool = next
-    shellEl.dataset.shellTool = next
-    for (const [k, el] of views) {
-      el.classList.toggle('is-active', k === next)
+    const prevDefer = deferringOpenCodeMount
+    deferringOpenCodeMount = !!deferOpenCodeMount
+    try {
+      if (openDetail && next in mobileViewState) mobileViewState[next] = 'detail'
+      activeTool = next
+      shellEl.dataset.shellTool = next
+      for (const [k, el] of views) {
+        el.classList.toggle('is-active', k === next)
+      }
+      if (isMobile() && filesOpen) {
+        if (overlayCtx) overlayCtx.bus.emit('files:close')
+        else setFilesOpenUI(false)
+      }
+      // 注意：桌面端 nav=rail 模式下切换条目不再自动关闭左侧抽屉，方便连续对比条目
+      if (next === 'promptcut') {
+        ensurePromptCutLoaded(false)
+        postInsetsToPromptCut()
+        if (filesOpen && !isMobile()) postToPromptCut({ type: 'promptcut:setSection', section: null })
+      }
+      if (next === 'canvas') renderCanvasView()
+      renderSidebarLists()
+      syncRailButtons()
+      syncMobileTabs()
+      maybeEnsureOpenCodeMounted()
+      if (updateUrl) {
+        const url = new URL(location.href)
+        url.searchParams.set('tool', next)
+        history.replaceState(null, '', url.pathname + url.search + url.hash)
+      }
+      listeners.forEach((fn) => fn(next))
+    } finally {
+      deferringOpenCodeMount = prevDefer
     }
-    if (isMobile() && filesOpen) {
-      if (overlayCtx) overlayCtx.bus.emit('files:close')
-      else setFilesOpenUI(false)
-    }
-    // 注意：桌面端 nav=rail 模式下切换条目不再自动关闭左侧抽屉，方便连续对比条目
-    if (next === 'promptcut') {
-      ensurePromptCutLoaded(false)
-      postInsetsToPromptCut()
-      if (filesOpen && !isMobile()) postToPromptCut({ type: 'promptcut:setSection', section: null })
-    }
-    if (next === 'canvas') renderCanvasView()
-    renderSidebarLists()
-    syncRailButtons()
-    syncMobileTabs()
-    if (updateUrl) {
-      const url = new URL(location.href)
-      url.searchParams.set('tool', next)
-      history.replaceState(null, '', url.pathname + url.search + url.hash)
-    }
-    listeners.forEach((fn) => fn(next))
   }
 
   function openDraftItem(id, name) {
@@ -1357,8 +1374,9 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
     if (sess) {
       const sid = sess.dataset.ocSessionItem
       mobileViewState.opencode = 'detail'
-      setTool('opencode')
-      if (liveSessionsEnabled && openCodeHandlers.onSelectSession) {
+      const hasLiveSelect = liveSessionsEnabled && !!openCodeHandlers.onSelectSession
+      setTool('opencode', { deferOpenCodeMount: hasLiveSelect })
+      if (hasLiveSelect) {
         e.preventDefault()
         liveActiveSessionId = sid
         openCodeHandlers.onSelectSession(sid)
@@ -1372,8 +1390,9 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
     }
     if (e.target.closest('[data-new-session]')) {
       mobileViewState.opencode = 'detail'
-      setTool('opencode')
-      if (liveSessionsEnabled && openCodeHandlers.onNewSession) {
+      const hasLiveNew = liveSessionsEnabled && !!openCodeHandlers.onNewSession
+      setTool('opencode', { deferOpenCodeMount: hasLiveNew })
+      if (hasLiveNew) {
         openCodeHandlers.onNewSession()
       } else {
         root.querySelector('#oc-app textarea')?.focus()
@@ -1446,11 +1465,12 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
     if (activeTool === 'canvas') renderCanvasView()
   }
 
-  function setOpenCodeHandlers({ onSelectSession, onNewSession, onReload } = {}) {
+  function setOpenCodeHandlers({ onSelectSession, onNewSession, onReload, onEnsureMounted } = {}) {
     openCodeHandlers = {
       onSelectSession: typeof onSelectSession === 'function' ? onSelectSession : null,
       onNewSession: typeof onNewSession === 'function' ? onNewSession : null,
       onReload: typeof onReload === 'function' ? onReload : null,
+      onEnsureMounted: typeof onEnsureMounted === 'function' ? onEnsureMounted : null,
     }
     if (liveSessionsEnabled) renderSidebarLists()
   }
