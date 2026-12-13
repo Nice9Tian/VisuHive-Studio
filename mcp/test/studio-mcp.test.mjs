@@ -602,3 +602,70 @@ test('Fail-closed defaults: empty allowedAccounts and unconfigured endpoints nev
     await new Promise((resolve) => srv3.close(resolve))
   }
 })
+
+test('studio plugin authorizes accounts with yj_studio permission group without needing STUDIO_ALLOWED_ACCOUNTS', async () => {
+  const plugin = createStudioPlugin({
+    filesOrigin: 'http://127.0.0.1:20049',
+    allowedAccounts: [],
+  })
+  const resolver = {
+    async resolve(token) {
+      if (token === 'mcpk_group_member_token_0001') {
+        return {
+          mode: 'account',
+          account: { id: 'acc_group_user_1', name: 'Studio Group User', groups: ['yj_studio'] },
+          groups: ['yj_studio'],
+          keyId: 'k1',
+          keyName: 'g1',
+          accessToken: 'at_1',
+          dataKey: null,
+          reauth: async () => {
+            throw new AuthError()
+          },
+        }
+      }
+      if (token === 'mcpk_non_member_token_00002') {
+        return {
+          mode: 'account',
+          account: { id: 'acc_other_user_2', name: 'Other User', groups: ['render_streams'] },
+          groups: ['render_streams'],
+          keyId: 'k2',
+          keyName: 'g2',
+          accessToken: 'at_2',
+          dataKey: null,
+          reauth: async () => {
+            throw new AuthError()
+          },
+        }
+      }
+      throw new AuthError()
+    },
+  }
+  const gw = createMcpGateway({ resolver, plugins: [plugin], log: () => {} })
+  const srv = http.createServer(gw)
+  await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve))
+  const url = `http://127.0.0.1:${srv.address().port}`
+  try {
+    const memberList = await rpcPost(url, '/studio/mcpk_group_member_token_0001', {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/list',
+    })
+    assert.deepEqual(
+      memberList.json.result.tools
+        .filter((t) => t.name.startsWith('studio_'))
+        .map((t) => t.name)
+        .sort(),
+      ['studio_files_list', 'studio_files_read'],
+    )
+
+    const nonMemberList = await rpcPost(url, '/studio/mcpk_non_member_token_00002', {
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'tools/list',
+    })
+    assert.equal(nonMemberList.json.result.tools.filter((t) => t.name.startsWith('studio_')).length, 0)
+  } finally {
+    await new Promise((resolve) => srv.close(resolve))
+  }
+})
