@@ -1608,3 +1608,529 @@ test('mountOpenCodeBridge does not open duplicate EventSource and refreshes on s
     globalThis.EventSource = prevEventSource
   }
 })
+
+test('mountOpenCodeBridge uses postMessage SPA navigation after yj-studio:ready and syncs on yj-studio:navigated', async () => {
+  const prevDoc = globalThis.document
+  const prevWin = globalThis.window
+  const prevLoc = globalThis.location
+
+  const hostMessageListeners = new Set()
+  const mockHostWindow = {
+    addEventListener(type, fn) {
+      if (type === 'message') hostMessageListeners.add(fn)
+    },
+    removeEventListener(type, fn) {
+      if (type === 'message') hostMessageListeners.delete(fn)
+    },
+  }
+  const dispatchHostMessage = (ev) => {
+    for (const fn of [...hostMessageListeners]) fn(ev)
+  }
+
+  const postedMessages = []
+  const assignedUrls = []
+  let iframePathname = '/yj-studio/vihe/opencode/'
+  const iframeDoc = {
+    documentElement: { dataset: { embed: 'yj-studio', colorScheme: '' } },
+    getElementById: () => null,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    addEventListener() {},
+    removeEventListener() {},
+  }
+  const iframeWin = {
+    location: {
+      origin: 'https://visuhive.com',
+      get pathname() {
+        return iframePathname
+      },
+      assign(url) {
+        assignedUrls.push(url)
+        iframePathname = url.split('?')[0]
+      },
+    },
+    document: iframeDoc,
+    postMessage(payload, targetOrigin) {
+      postedMessages.push({ payload, targetOrigin })
+    },
+    addEventListener() {},
+    removeEventListener() {},
+  }
+
+  function makeEl(tag) {
+    const listeners = new Map()
+    const el = {
+      tagName: String(tag).toUpperCase(),
+      className: '',
+      hidden: false,
+      textContent: '',
+      src: '',
+      children: [],
+      attrs: {},
+      setAttribute(k, v) {
+        this.attrs[k] = v
+      },
+      appendChild(child) {
+        this.children.push(child)
+        return child
+      },
+      replaceChildren(...nodes) {
+        this.children = [...nodes]
+      },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, [])
+        listeners.get(type).push(fn)
+      },
+      removeEventListener() {},
+      dispatch(type) {
+        for (const fn of listeners.get(type) || []) fn()
+      },
+    }
+    if (tag === 'iframe') {
+      el.contentWindow = iframeWin
+      el.contentDocument = iframeDoc
+    }
+    return el
+  }
+
+  const mockDoc = {
+    visibilityState: 'visible',
+    createElement: (tag) => makeEl(tag),
+    addEventListener() {},
+    removeEventListener() {},
+  }
+  const root = makeEl('div')
+  root.ownerDocument = mockDoc
+
+  const mockFetch = async (url) => {
+    if (String(url).endsWith('/api/session')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => [
+          { id: 'ses_1', title: '会话一', time: { updated: 1_700_000_200 } },
+          { id: 'ses_2', title: '会话二', time: { updated: 1_700_000_100 } },
+          { id: 'ses_3', title: '会话三', time: { updated: 1_700_000_050 } },
+        ],
+      }
+    }
+    return { ok: true, status: 200, json: async () => ({ worktree: '/workspace/vihe' }) }
+  }
+
+  const shellUpdates = []
+  const shell = {
+    isMobileList: false,
+    setLiveSessions(list, meta) {
+      shellUpdates.push({ count: list.length, activeId: meta.activeId })
+    },
+    setOpenCodeHandlers() {},
+    setProjectLabel() {},
+  }
+
+  let bridge = null
+  try {
+    globalThis.document = mockDoc
+    globalThis.window = mockHostWindow
+    globalThis.location = { origin: 'https://visuhive.com' }
+
+    bridge = mountOpenCodeBridge(root, {
+      config: { opencodeBase: '/yj-studio/vihe/opencode' },
+      shell,
+      initialTheme: 'light',
+      fetchImpl: mockFetch,
+      pollIntervalMs: 0,
+      sessionCheckIntervalMs: 0,
+      spaNavFallbackMs: 60,
+    })
+
+    await bridge.ready
+    const wrap = root.children[0]
+    const titleText = wrap.children[0].children[0]
+    const frame = wrap.children[2]
+    assert.equal(bridge.isMounted(), true)
+    assert.equal(frame.src, '/yj-studio/vihe/opencode/?embed=yj-studio&skin=studio&theme=light')
+
+    // 1. Before yj-studio:ready (older ocweb build), openSession falls back to location.assign
+    bridge.openSession('ses_1')
+    assert.equal(assignedUrls.length, 1)
+    assert.match(assignedUrls[0], /\/yj-studio\/vihe\/opencode\/server\/[^/]+\/session\/ses_1\?embed=yj-studio/)
+    assert.equal(
+      postedMessages.filter((m) => m.payload?.type === 'yj-studio:navigate').length,
+      0,
+    )
+
+    // 2. Untrusted origin or wrong source yj-studio:ready is ignored
+    dispatchHostMessage({
+      origin: 'https://evil.example',
+      source: iframeWin,
+      data: { type: 'yj-studio:ready', routePrefix: 'server/evilKey' },
+    })
+    dispatchHostMessage({
+      origin: 'https://visuhive.com',
+      source: {},
+      data: { type: 'yj-studio:ready', routePrefix: 'server/wrongSource' },
+    })
+
+    // 3. Valid same-origin yj-studio:ready enables SPA navigation
+    const serverKey = encodeOpenCodeServerKey('https://visuhive.com/yj-studio/vihe/opencode')
+    dispatchHostMessage({
+      origin: 'https://visuhive.com',
+      source: iframeWin,
+      data: { type: 'yj-studio:ready', routePrefix: `server/${serverKey}` },
+    })
+
+    // Open ses_2 -> uses postMessage, does NOT call location.assign
+    const seenSessions = []
+    bridge.onSessionChange((sid) => seenSessions.push(sid))
+    bridge.openSession('ses_2')
+    assert.equal(assignedUrls.length, 1, 'location.assign must NOT be called when nativeNavReady')
+    const navMsgs = postedMessages.filter((m) => m.payload?.type === 'yj-studio:navigate')
+    assert.equal(navMsgs.length, 1)
+    assert.deepEqual(navMsgs[0], {
+      payload: { type: 'yj-studio:navigate', sessionId: 'ses_2' },
+      targetOrigin: 'https://visuhive.com',
+    })
+    assert.equal(bridge.getSessionId(), 'ses_2')
+    assert.equal(titleText.textContent, '会话二')
+
+    // Iframe replies with yj-studio:navigated -> cancels fallback timer & syncs state
+    iframePathname = `/yj-studio/vihe/opencode/server/${serverKey}/session/ses_2`
+    dispatchHostMessage({
+      origin: 'https://visuhive.com',
+      source: iframeWin,
+      data: {
+        type: 'yj-studio:navigated',
+        sessionId: 'ses_2',
+        pathname: iframePathname,
+      },
+    })
+
+    // Wait past spaNavFallbackMs to verify fallback did NOT fire
+    await new Promise((r) => setTimeout(r, 90))
+    assert.equal(assignedUrls.length, 1, 'fallback location.assign must not fire after yj-studio:navigated')
+
+    // 4. Iframe-initiated SPA navigation (e.g. clicking inside iframe) syncs host via yj-studio:navigated
+    iframePathname = `/yj-studio/vihe/opencode/server/${serverKey}/session/ses_3`
+    dispatchHostMessage({
+      origin: 'https://visuhive.com',
+      source: iframeWin,
+      data: {
+        type: 'yj-studio:navigated',
+        sessionId: 'ses_3',
+        pathname: iframePathname,
+      },
+    })
+    assert.equal(bridge.getSessionId(), 'ses_3')
+    assert.equal(titleText.textContent, '会话三')
+    assert.equal(shellUpdates[shellUpdates.length - 1].activeId, 'ses_3')
+    assert.deepEqual(seenSessions, ['ses_2', 'ses_3'])
+
+    // Navigating to root (sessionId: null) clears currentSessionId cleanly
+    dispatchHostMessage({
+      origin: 'https://visuhive.com',
+      source: iframeWin,
+      data: {
+        type: 'yj-studio:navigated',
+        sessionId: null,
+        pathname: `/yj-studio/vihe/opencode/server/${serverKey}`,
+      },
+    })
+    assert.equal(bridge.getSessionId(), null)
+
+    // 5. Fallback timer fires if iframe stops responding to yj-studio:navigate
+    bridge.openSession('ses_1')
+    assert.equal(assignedUrls.length, 1)
+    assert.equal(postedMessages.filter((m) => m.payload?.type === 'yj-studio:navigate').length, 2)
+    await new Promise((r) => setTimeout(r, 90))
+    assert.equal(assignedUrls.length, 2, 'fallback location.assign should fire when SPA nav times out')
+    assert.equal(
+      assignedUrls[1],
+      `/yj-studio/vihe/opencode/server/${serverKey}/session/ses_1?embed=yj-studio&skin=studio&theme=light`,
+    )
+  } finally {
+    bridge?.destroy()
+    globalThis.document = prevDoc
+    globalThis.window = prevWin
+    globalThis.location = prevLoc
+  }
+})
+
+test('mountOpenCodeBridge defers iframe mount on mobile list view and loads target session directly on first tap', async () => {
+  const prevDoc = globalThis.document
+  const prevWin = globalThis.window
+  const prevLoc = globalThis.location
+
+  const hostMessageListeners = new Set()
+  const mockHostWindow = {
+    addEventListener(type, fn) {
+      if (type === 'message') hostMessageListeners.add(fn)
+    },
+    removeEventListener(type, fn) {
+      if (type === 'message') hostMessageListeners.delete(fn)
+    },
+  }
+  const dispatchHostMessage = (ev) => {
+    for (const fn of [...hostMessageListeners]) fn(ev)
+  }
+
+  const postedMessages = []
+  const assignedUrls = []
+  const iframeDoc = {
+    documentElement: { dataset: { embed: 'yj-studio', colorScheme: '' } },
+    getElementById: () => null,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    addEventListener() {},
+    removeEventListener() {},
+  }
+  let iframePathname = ''
+  const iframeWin = {
+    location: {
+      origin: 'https://visuhive.com',
+      get pathname() {
+        return iframePathname
+      },
+      assign(url) {
+        assignedUrls.push(url)
+        iframePathname = url.split('?')[0]
+      },
+    },
+    document: iframeDoc,
+    postMessage(payload, targetOrigin) {
+      postedMessages.push({ payload, targetOrigin })
+    },
+    addEventListener() {},
+    removeEventListener() {},
+  }
+
+  const srcAssignments = []
+  function makeEl(tag) {
+    const listeners = new Map()
+    let _src = ''
+    const el = {
+      tagName: String(tag).toUpperCase(),
+      className: '',
+      hidden: false,
+      textContent: '',
+      children: [],
+      attrs: {},
+      get src() {
+        return _src
+      },
+      set src(v) {
+        _src = v
+        if (tag === 'iframe') srcAssignments.push(v)
+      },
+      setAttribute(k, v) {
+        this.attrs[k] = v
+      },
+      appendChild(child) {
+        this.children.push(child)
+        return child
+      },
+      replaceChildren(...nodes) {
+        this.children = [...nodes]
+      },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, [])
+        listeners.get(type).push(fn)
+      },
+      removeEventListener() {},
+      dispatch(type) {
+        for (const fn of listeners.get(type) || []) fn()
+      },
+    }
+    if (tag === 'iframe') {
+      el.contentWindow = iframeWin
+      el.contentDocument = iframeDoc
+    }
+    return el
+  }
+
+  const mockDoc = {
+    visibilityState: 'visible',
+    createElement: (tag) => makeEl(tag),
+    addEventListener() {},
+    removeEventListener() {},
+  }
+  const root = makeEl('div')
+  root.ownerDocument = mockDoc
+
+  let sessionFetchCount = 0
+  const mockFetch = async (url) => {
+    if (String(url).endsWith('/api/session')) {
+      sessionFetchCount++
+      return {
+        ok: true,
+        status: 200,
+        json: async () => [
+          { id: 'ses_mob_1', title: '移动会话 1', time: { updated: 1_700_000_200 } },
+          { id: 'ses_mob_2', title: '移动会话 2', time: { updated: 1_700_000_100 } },
+        ],
+      }
+    }
+    return { ok: true, status: 200, json: async () => ({ worktree: '/workspace/vihe' }) }
+  }
+
+  let registeredHandlers = null
+  const shell = {
+    isMobileList: true,
+    setLiveSessions() {},
+    setOpenCodeHandlers(handlers) {
+      registeredHandlers = handlers
+    },
+    setProjectLabel() {},
+  }
+
+  let bridge = null
+  try {
+    globalThis.document = mockDoc
+    globalThis.window = mockHostWindow
+    globalThis.location = { origin: 'https://visuhive.com' }
+
+    bridge = mountOpenCodeBridge(root, {
+      config: { opencodeBase: '/yj-studio/vihe/opencode' },
+      shell,
+      initialTheme: 'light',
+      fetchImpl: mockFetch,
+      pollIntervalMs: 0,
+      sessionCheckIntervalMs: 0,
+      spaNavFallbackMs: 200,
+    })
+
+    await bridge.ready
+    const frame = root.children[0].children[2]
+
+    // 1. On initial mobile list mount, iframe src is NOT set, yet REST sessions are fetched
+    assert.equal(bridge.isMounted(), false)
+    assert.equal(frame.src, '')
+    assert.equal(srcAssignments.length, 0)
+    assert.equal(sessionFetchCount, 1)
+    assert.equal(bridge.getSessions().length, 2)
+    assert.equal(typeof registeredHandlers?.onEnsureMounted, 'function')
+
+    // 2. Theme toggle & reload while still in mobile list view do NOT mount the hidden iframe
+    bridge.syncTheme('dark')
+    assert.equal(postedMessages.length, 0)
+    bridge.reload()
+    assert.equal(bridge.isMounted(), false)
+    assert.equal(srcAssignments.length, 0)
+
+    // 3. Tapping a session in mobile list mounts iframe directly to target session URL (single load!)
+    shell.isMobileList = false
+    bridge.openSession('ses_mob_2')
+    const serverKey = encodeOpenCodeServerKey('https://visuhive.com/yj-studio/vihe/opencode')
+    assert.equal(bridge.isMounted(), true)
+    assert.equal(srcAssignments.length, 1, 'iframe must be loaded exactly once directly to target session')
+    assert.equal(
+      frame.src,
+      `/yj-studio/vihe/opencode/server/${serverKey}/session/ses_mob_2?embed=yj-studio&skin=studio&theme=dark`,
+    )
+    assert.equal(assignedUrls.length, 0, 'first direct mount uses frame.src, not location.assign')
+
+    // ensureMounted() is a no-op once already mounted
+    assert.equal(registeredHandlers.onEnsureMounted(), false)
+    assert.equal(srcAssignments.length, 1)
+
+    // 4. Once iframe reports yj-studio:ready, switching to ses_mob_1 uses SPA postMessage (zero reload)
+    iframePathname = `/yj-studio/vihe/opencode/server/${serverKey}/session/ses_mob_2`
+    dispatchHostMessage({
+      origin: 'https://visuhive.com',
+      source: iframeWin,
+      data: { type: 'yj-studio:ready', routePrefix: `server/${serverKey}` },
+    })
+    bridge.openSession('ses_mob_1')
+    assert.equal(srcAssignments.length, 1)
+    assert.equal(assignedUrls.length, 0)
+    const navMsg = postedMessages.find((m) => m.payload?.type === 'yj-studio:navigate')
+    assert.deepEqual(navMsg, {
+      payload: { type: 'yj-studio:navigate', sessionId: 'ses_mob_1' },
+      targetOrigin: 'https://visuhive.com',
+    })
+  } finally {
+    bridge?.destroy()
+    globalThis.document = prevDoc
+    globalThis.window = prevWin
+    globalThis.location = prevLoc
+  }
+})
+
+test('mountOpenCodeBridge ensureMounted loads root URL when mobile switches to OpenCode pane without session tap', async () => {
+  const prevDoc = globalThis.document
+  const prevWin = globalThis.window
+  const prevLoc = globalThis.location
+
+  function makeEl(tag) {
+    return {
+      tagName: String(tag).toUpperCase(),
+      className: '',
+      hidden: false,
+      textContent: '',
+      src: '',
+      children: [],
+      attrs: {},
+      setAttribute(k, v) {
+        this.attrs[k] = v
+      },
+      appendChild(child) {
+        this.children.push(child)
+        return child
+      },
+      replaceChildren(...nodes) {
+        this.children = [...nodes]
+      },
+      addEventListener() {},
+      removeEventListener() {},
+    }
+  }
+
+  const mockDoc = {
+    visibilityState: 'visible',
+    createElement: (tag) => makeEl(tag),
+    addEventListener() {},
+    removeEventListener() {},
+  }
+  const root = makeEl('div')
+  root.ownerDocument = mockDoc
+
+  let registeredHandlers = null
+  const shell = {
+    isMobileList: true,
+    setLiveSessions() {},
+    setOpenCodeHandlers(handlers) {
+      registeredHandlers = handlers
+    },
+    setProjectLabel() {},
+  }
+
+  let bridge = null
+  try {
+    globalThis.document = mockDoc
+    globalThis.window = { addEventListener() {}, removeEventListener() {} }
+    globalThis.location = { origin: 'https://visuhive.com' }
+
+    bridge = mountOpenCodeBridge(root, {
+      config: { opencodeBase: '/yj-studio/vihe/opencode' },
+      shell,
+      initialTheme: 'light',
+      fetchImpl: async () => ({ ok: true, status: 200, json: async () => [] }),
+      pollIntervalMs: 0,
+      sessionCheckIntervalMs: 0,
+    })
+
+    await bridge.ready
+    const frame = root.children[0].children[2]
+    assert.equal(bridge.isMounted(), false)
+    assert.equal(frame.src, '')
+
+    // Switching to desktop or opening OpenCode pane directly invokes onEnsureMounted
+    assert.equal(registeredHandlers.onEnsureMounted(), true)
+    assert.equal(bridge.isMounted(), true)
+    assert.equal(frame.src, '/yj-studio/vihe/opencode/?embed=yj-studio&skin=studio&theme=light')
+  } finally {
+    bridge?.destroy()
+    globalThis.document = prevDoc
+    globalThis.window = prevWin
+    globalThis.location = prevLoc
+  }
+})
