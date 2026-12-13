@@ -66,15 +66,18 @@ with open(preload_path, "r", encoding="utf-8") as f:
 
 HOOK_RE = re.compile(r"([A-Za-z_$][\w$]*)\.addHook\(`beforeSanitizeAttributes`,")
 BASE_RE = re.compile(r"([A-Za-z_$][\w$]*)\(`/`\)(;function \1\(e\)\{let t=\(e\?\?``\)\.replace)")
+PRELOAD_OLD = "var e=function(e){return`/`+e}"
 SW_RE = re.compile(r"navigator\.serviceWorker\.register\(`/sw\.js`\)")
 
-base_hits, hook_hits, sw_hits, theme_hits, session_event_hits, nav_hits, preload_err_hits, skin_hits = [], [], [], [], [], [], [], []
+base_hits, preload_hits, hook_hits, sw_hits, theme_hits, session_event_hits, nav_hits, preload_err_hits, skin_hits = [], [], [], [], [], [], [], [], []
 for p in glob.glob(os.path.join(dist, "_assets", "*.js")):
     with open(p, "r", encoding="utf-8", errors="ignore") as f:
         t = f.read()
     name = os.path.basename(p)
     if "(`/`)" in t and BASE_RE.search(t):
         base_hits.append(name)
+    if PRELOAD_OLD in t:
+        preload_hits.append(name)
     if "beforeSanitizeAttributes" in t and HOOK_RE.search(t):
         hook_hits.append(name)
     if "serviceWorker.register" in t and SW_RE.search(t):
@@ -98,6 +101,7 @@ html_refs = re.findall(r'/_assets/[^"\'\s>]+', html)
 assert '"/_assets/' in html, "index.html missing /_assets/ references"
 assert "yj-studio" in preload and "studio" in preload, "oc-theme-preload.js missing embed/skin hooks"
 assert base_hits, "BASE_RE did not match any built JS chunk"
+assert preload_hits, "PRELOAD_OLD (yj-portal preload-helper rewrite) did not match any built JS chunk"
 assert hook_hits, "HOOK_RE (beforeSanitizeAttributes) did not match any built JS chunk"
 assert theme_hits, "yj-studio:theme postMessage handler not found in built JS"
 assert session_event_hits, "yj-studio:session-event postMessage bridge not found in built JS"
@@ -107,6 +111,7 @@ assert skin_hits, "studio skin CSS not found in built CSS"
 
 print(f"  /_assets/ in index.html : OK ({len(html_refs)} asset refs)")
 print(f"  BASE_RE                 : OK ({', '.join(base_hits)})")
+print(f"  PRELOAD_OLD             : OK ({', '.join(preload_hits)})")
 print(f"  HOOK_RE                 : OK ({', '.join(hook_hits)})")
 print(f"  SW_RE                   : OK ({', '.join(sw_hits) if sw_hits else 'not present'})")
 print(f"  yj-studio:theme handler : OK ({', '.join(theme_hits)})")
