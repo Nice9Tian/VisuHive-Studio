@@ -4,6 +4,8 @@ This package exposes **VisuHive-Studio** team collaboration and workspace file b
 
 It uses **zero third-party runtime dependencies** beyond the `visuhive-mcp` peer SDK (Node.js `>= 24` built-ins only).
 
+> **Connecting AI Chat Sessions (Google Gemini Tutorial)**: For a step-by-step illustrated user guide on linking the Studio MCP endpoint in Google Gemini (`@connector` mounting, recommended `Carbon` model, and read-only permission setup), see **[../docs/GEMINI-MCP-GUIDE.md](../docs/GEMINI-MCP-GUIDE.md)**.
+
 ---
 
 ## Architecture
