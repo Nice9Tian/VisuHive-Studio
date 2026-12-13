@@ -9,7 +9,7 @@
   - **文件面板**：实时对接 `desktop-files` API（目录浏览、8 MiB 分片上传、下载/打包、预览、回收站），在 `?mock=1` 下回退到内存虚拟文件系统。
   - **实时协作**：在场状态（在线名单、会话气泡）、视图位置小眼睛、跨端锚点光标共享与团队聊天板，内置零依赖 Node 24 协作服务端（`server/collab-server.mjs`，支持 WebSocket 与 SSE + POST 自动降级）。
 
-生产环境部署与门户反向代理集成请参见 **[docs/PORTAL-INTEGRATION.md](./docs/PORTAL-INTEGRATION.md)**。
+生产环境部署与门户反向代理集成请参见 **[docs/PORTAL-INTEGRATION.md](./docs/PORTAL-INTEGRATION.md)**；在云端 AI 会话（以 Google Gemini 为例）中接入 Studio 在线 MCP 插件的图文教程请参见 **[docs/GEMINI-MCP-GUIDE.md](./docs/GEMINI-MCP-GUIDE.md)**（服务端插件说明见 **[mcp/README.md](./mcp/README.md)**）。
 
 ---
 
@@ -128,6 +128,9 @@ src/
   replica/                  ?mock=1 离线演示用 OpenCode 静态底图与假数据
   demo/                     ?mock=1 离线演示时间线、假网络与演示控制条
 tests/                      Node 原生 node:test 单元测试（config、remote-fs、opencode-adapter、collab-server）
+mcp/                        在线 MCP 网关端侧插件（studio_collab_* 与 studio_files_* 工具）
 docs/
   PORTAL-INTEGRATION.md     宿主机门户集成、反向代理、CSP 与 hardened systemd 部署指南
+  GEMINI-MCP-GUIDE.md       会话连接 Studio MCP 图文教程（以 Google Gemini 为例）
+  images/                   MCP 连接与会话调用教学截图
 ```
