@@ -65,7 +65,23 @@ export function createStudioPlugin(options = {}) {
     !envLike && opts.allowedAccounts !== undefined ? opts.allowedAccounts : envConfig.allowedAccounts
   const allowedAccounts = parseAllowedAccounts(allowedAccountsSource)
 
+  const requiredGroupRaw =
+    !envLike && opts.requiredGroup !== undefined
+      ? opts.requiredGroup
+      : envSource?.STUDIO_REQUIRED_GROUP !== undefined
+        ? envSource.STUDIO_REQUIRED_GROUP
+        : 'yj_studio'
+  const requiredGroup = typeof requiredGroupRaw === 'string' ? requiredGroupRaw.trim() : ''
+
   const isAllowed = (ctx) => {
+    if (requiredGroup) {
+      const groups = Array.isArray(ctx?.auth?.account?.groups)
+        ? ctx.auth.account.groups
+        : Array.isArray(ctx?.auth?.groups)
+          ? ctx.auth.groups
+          : []
+      if (groups.includes(requiredGroup)) return true
+    }
     if (allowedAccounts.size === 0) return false
     const accountId = ctx?.auth?.account?.id
     return typeof accountId === 'string' && accountId.length > 0 && allowedAccounts.has(accountId)
