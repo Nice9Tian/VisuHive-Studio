@@ -163,9 +163,36 @@ test('normalizeSessionList normalizes fields and sorts newest first', () => {
   assert.equal(list[1].messageCount, 4)
 })
 
-test('extractProjectPath resolves worktree, directory, and session fallback', () => {
+test('extractProjectPath resolves worktree, directory, canonical, nested project, and session fallback', () => {
   assert.equal(extractProjectPath({ worktree: '/workspace/repo' }, []), '/workspace/repo')
   assert.equal(extractProjectPath([{ directory: '/workspace/a' }], []), '/workspace/a')
+  // OpenCode 2.4.4 /api/location shape (prefers top-level directory)
+  assert.equal(
+    extractProjectPath(
+      {
+        directory: '/workspace/active',
+        project: { id: 'p1', directory: '/workspace/proj', canonical: '/workspace/canon' },
+      },
+      [],
+    ),
+    '/workspace/active',
+  )
+  // Nested project fallback when top-level directory is empty
+  assert.equal(
+    extractProjectPath(
+      {
+        directory: '',
+        project: { id: 'p1', directory: '', canonical: '/workspace/canon-nested' },
+      },
+      [],
+    ),
+    '/workspace/canon-nested',
+  )
+  // OpenCode 2.4.4 /api/project array shape with canonical
+  assert.equal(
+    extractProjectPath([{ id: 'p1', canonical: '/workspace/canon-only', name: 'demo' }], []),
+    '/workspace/canon-only',
+  )
   assert.equal(
     extractProjectPath(null, [
       { id: 'ses_1', directory: '/workspace/one' },
@@ -2132,5 +2159,179 @@ test('mountOpenCodeBridge ensureMounted loads root URL when mobile switches to O
     globalThis.document = prevDoc
     globalThis.window = prevWin
     globalThis.location = prevLoc
+  }
+})
+
+test('mountOpenCodeBridge prefers /api/location, skips /api/project on success, and never requests /api/path', async () => {
+  const requested = []
+  let projectLabel = null
+  const fakeFetch = async (url) => {
+    const u = String(url)
+    requested.push(u)
+    if (u.endsWith('/api/session')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => [
+          { id: 'ses_loc', title: 'Loc', directory: '/workspace/session-fallback', time: { updated: 1_700_000_000 } },
+        ],
+      }
+    }
+    if (u.endsWith('/api/location')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          directory: '/workspace/location-app',
+          project: { id: 'p1', directory: '/workspace/proj', canonical: '/workspace/canon' },
+        }),
+      }
+    }
+    if (u.endsWith('/api/project')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => [{ id: 'p1', canonical: '/workspace/should-not-hit', name: 'unused' }],
+      }
+    }
+    return { ok: false, status: 404, json: async () => ({}) }
+  }
+
+  const bridge = mountOpenCodeBridge(null, {
+    config: { opencodeBase: '/opencode' },
+    shell: {
+      setLiveSessions() {},
+      setOpenCodeHandlers() {},
+      setProjectLabel(label) {
+        projectLabel = label
+      },
+    },
+    fetchImpl: fakeFetch,
+    pollIntervalMs: 0,
+    sessionCheckIntervalMs: 0,
+  })
+
+  try {
+    await bridge.ready
+    assert.equal(bridge.getProjectPath(), '/workspace/location-app')
+    assert.equal(projectLabel, 'location-app')
+    assert.deepEqual(requested, ['/opencode/api/session', '/opencode/api/location'])
+    assert.equal(requested.some((u) => u.includes('/api/project')), false)
+    assert.equal(requested.some((u) => u.includes('/api/path')), false)
+  } finally {
+    bridge.destroy()
+  }
+})
+
+test('mountOpenCodeBridge falls back to /api/project canonical when /api/location 404s and never requests /api/path', async () => {
+  const requested = []
+  let projectLabel = null
+  const fakeFetch = async (url) => {
+    const u = String(url)
+    requested.push(u)
+    if (u.endsWith('/api/session')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => [{ id: 'ses_proj', title: 'Proj', time: { updated: 1_700_000_000 } }],
+      }
+    }
+    if (u.endsWith('/api/location')) {
+      return { ok: false, status: 404, json: async () => ({ error: 'not found' }) }
+    }
+    if (u.endsWith('/api/project')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => [{ id: 'p1', canonical: '/workspace/canon-app', name: 'canon-app' }],
+      }
+    }
+    return { ok: false, status: 404, json: async () => ({}) }
+  }
+
+  const bridge = mountOpenCodeBridge(null, {
+    config: { opencodeBase: '/opencode' },
+    shell: {
+      setLiveSessions() {},
+      setOpenCodeHandlers() {},
+      setProjectLabel(label) {
+        projectLabel = label
+      },
+    },
+    fetchImpl: fakeFetch,
+    pollIntervalMs: 0,
+    sessionCheckIntervalMs: 0,
+  })
+
+  try {
+    await bridge.ready
+    assert.equal(bridge.getProjectPath(), '/workspace/canon-app')
+    assert.equal(projectLabel, 'canon-app')
+    assert.deepEqual(requested, [
+      '/opencode/api/session',
+      '/opencode/api/location',
+      '/opencode/api/project',
+    ])
+    assert.equal(requested.some((u) => u.includes('/api/path')), false)
+  } finally {
+    bridge.destroy()
+  }
+})
+
+test('mountOpenCodeBridge falls back to session directory when /api/location and /api/project fail and never probes /api/path', async () => {
+  const requested = []
+  let projectLabel = null
+  const fakeFetch = async (url) => {
+    const u = String(url)
+    requested.push(u)
+    if (u.endsWith('/api/session')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => [
+          {
+            id: 'ses_fallback',
+            title: 'Fallback',
+            directory: '/workspace/from-session',
+            time: { updated: 1_700_000_000 },
+          },
+        ],
+      }
+    }
+    if (u.endsWith('/api/location')) {
+      return { ok: false, status: 404, json: async () => ({}) }
+    }
+    if (u.endsWith('/api/project')) {
+      return { ok: true, status: 200, json: async () => ({ unexpected: true }) }
+    }
+    return { ok: false, status: 404, json: async () => ({}) }
+  }
+
+  const bridge = mountOpenCodeBridge(null, {
+    config: { opencodeBase: '/opencode' },
+    shell: {
+      setLiveSessions() {},
+      setOpenCodeHandlers() {},
+      setProjectLabel(label) {
+        projectLabel = label
+      },
+    },
+    fetchImpl: fakeFetch,
+    pollIntervalMs: 0,
+    sessionCheckIntervalMs: 0,
+  })
+
+  try {
+    await bridge.ready
+    assert.equal(bridge.getProjectPath(), '/workspace/from-session')
+    assert.equal(projectLabel, 'from-session')
+    assert.deepEqual(requested, [
+      '/opencode/api/session',
+      '/opencode/api/location',
+      '/opencode/api/project',
+    ])
+    assert.equal(requested.some((u) => u.includes('/api/path')), false)
+  } finally {
+    bridge.destroy()
   }
 })

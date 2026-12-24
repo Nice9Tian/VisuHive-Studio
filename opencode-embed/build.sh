@@ -45,6 +45,9 @@ git -C "${WORK_DIR}" apply "${PATCH_FILE}"
 echo "[opencode-embed] Installing workspace dependencies"
 (cd "${WORK_DIR}" && "${BUN_BIN}" install --ignore-scripts)
 
+echo "[opencode-embed] Running request-queue unit tests"
+(cd "${WORK_DIR}/packages/app" && "${BUN_BIN}" test src/runtime/server/request-queue-machine.test.ts src/runtime/server/request-queue.test.ts)
+
 echo "[opencode-embed] Building packages/app"
 (cd "${WORK_DIR}/packages/app" && "${BUN_BIN}" run build)
 
@@ -68,8 +71,10 @@ HOOK_RE = re.compile(r"([A-Za-z_$][\w$]*)\.addHook\(`beforeSanitizeAttributes`,"
 BASE_RE = re.compile(r"([A-Za-z_$][\w$]*)\(`/`\)(;function \1\(e\)\{let t=\(e\?\?``\)\.replace)")
 PRELOAD_OLD = "var e=function(e){return`/`+e}"
 SW_RE = re.compile(r"navigator\.serviceWorker\.register\(`/sw\.js`\)")
+STALL_8S_RE = re.compile(r"stallMs\s*[:=]\s*(?:[A-Za-z_$][\w$]*\.stallMs\?\?)?(?:8e3|8000)\b")
+STALL_2S_RE = re.compile(r"stallMs\s*[:=]\s*(?:[A-Za-z_$][\w$]*\.stallMs\?\?)?(?:2e3|2000)\b")
 
-base_hits, preload_hits, hook_hits, sw_hits, theme_hits, session_event_hits, nav_hits, preload_err_hits, skin_hits = [], [], [], [], [], [], [], [], []
+base_hits, preload_hits, hook_hits, sw_hits, theme_hits, session_event_hits, nav_hits, preload_err_hits, queue_stall_hits, skin_hits = [], [], [], [], [], [], [], [], [], []
 for p in glob.glob(os.path.join(dist, "_assets", "*.js")):
     with open(p, "r", encoding="utf-8", errors="ignore") as f:
         t = f.read()
@@ -90,6 +95,10 @@ for p in glob.glob(os.path.join(dist, "_assets", "*.js")):
         nav_hits.append(name)
     if "vite:preloadError" in t:
         preload_err_hits.append(name)
+    if "server thrashing detected" in t:
+        assert not STALL_2S_RE.search(t), f"{name} still uses legacy 2000ms request-queue stallMs threshold"
+        if STALL_8S_RE.search(t):
+            queue_stall_hits.append(name)
 
 for p in glob.glob(os.path.join(dist, "_assets", "*.css")):
     with open(p, "r", encoding="utf-8", errors="ignore") as f:
@@ -102,11 +111,15 @@ assert '"/_assets/' in html, "index.html missing /_assets/ references"
 assert "yj-studio" in preload and "studio" in preload, "oc-theme-preload.js missing embed/skin hooks"
 assert base_hits, "BASE_RE did not match any built JS chunk"
 assert preload_hits, "PRELOAD_OLD (yj-portal preload-helper rewrite) did not match any built JS chunk"
+assert any(n.startswith("preload-helper-") for n in preload_hits), (
+    f"PRELOAD_OLD must stay isolated in a preload-helper-* chunk, got: {preload_hits}"
+)
 assert hook_hits, "HOOK_RE (beforeSanitizeAttributes) did not match any built JS chunk"
 assert theme_hits, "yj-studio:theme postMessage handler not found in built JS"
 assert session_event_hits, "yj-studio:session-event postMessage bridge not found in built JS"
 assert nav_hits, "yj-studio:navigate / ready / navigated SPA bridge not found in built JS"
 assert preload_err_hits, "vite:preloadError recovery handler not found in built JS"
+assert queue_stall_hits, "server-request-queue with 8000ms stallMs threshold not found in built JS"
 assert skin_hits, "studio skin CSS not found in built CSS"
 
 print(f"  /_assets/ in index.html : OK ({len(html_refs)} asset refs)")
@@ -118,6 +131,7 @@ print(f"  yj-studio:theme handler : OK ({', '.join(theme_hits)})")
 print(f"  yj-studio:session-event : OK ({', '.join(session_event_hits)})")
 print(f"  yj-studio:navigate SPA  : OK ({', '.join(nav_hits)})")
 print(f"  vite:preloadError guard : OK ({', '.join(preload_err_hits)})")
+print(f"  request-queue stallMs   : OK ({', '.join(queue_stall_hits)})")
 print(f"  studio skin CSS         : OK ({', '.join(skin_hits)})")
 PY
 
