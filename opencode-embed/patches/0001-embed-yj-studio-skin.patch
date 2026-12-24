@@ -436,10 +436,14 @@ index 00000000..5630e3ab
 +  return null
 +}
 diff --git a/packages/app/src/runtime/server/client.tsx b/packages/app/src/runtime/server/client.tsx
-index 6a24438c..22442c04 100644
+index 6a24438c..dab740cc 100644
 --- a/packages/app/src/runtime/server/client.tsx
 +++ b/packages/app/src/runtime/server/client.tsx
-@@ -13,6 +13,7 @@ import { createRequestQueue } from "@/runtime/server/request-queue"
+@@ -10,9 +10,11 @@ import { usePlatform } from "@/runtime/platform/platform"
+ import { ServerConnection } from "./registry"
+ import { createRefCountMap } from "@/runtime/server/refcount"
+ import { createRequestQueue } from "@/runtime/server/request-queue"
++import { resolveRequestQueueLimit } from "@/runtime/server/request-queue-machine"
  import { ServerScope } from "@/runtime/server/scope"
  import { useServer } from "./current"
  import { createEndpointSyncState, transitionEndpointSync, type EndpointSyncEvent } from "./server-sync/endpoint-machine"
@@ -447,7 +451,7 @@ index 6a24438c..22442c04 100644
  
  type OpenCodeEventMap = { [Type in OpenCodeEvent["type"]]: Extract<OpenCodeEvent, { type: Type }> }
  
-@@ -134,6 +135,7 @@ function createServerSdkContextBase(server: ServerConnection.Any, scope: ServerS
+@@ -134,6 +136,7 @@ function createServerSdkContextBase(server: ServerConnection.Any, scope: ServerS
      pageLifecycle: true,
      onEvent(event) {
        events.publish(event)
@@ -455,6 +459,284 @@ index 6a24438c..22442c04 100644
      },
      log: {
        info(message, data) {
+@@ -236,6 +239,17 @@ export interface ServerTransport {
+   dispose(): void
+ }
+ 
++function detectPageNextHopProtocol(): string {
++  try {
++    const entry = globalThis.performance?.getEntriesByType?.("navigation")?.[0] as
++      | { nextHopProtocol?: string }
++      | undefined
++    return typeof entry?.nextHopProtocol === "string" ? entry.nextHopProtocol : ""
++  } catch {
++    return ""
++  }
++}
++
+ export function createServerTransport(input: {
+   http: ServerConnection.HttpBase
+   fetch?: typeof globalThis.fetch
+@@ -243,6 +257,11 @@ export function createServerTransport(input: {
+   const queue = createRequestQueue({
+     fetch: input.fetch ?? globalThis.fetch,
+     prefix: () => serverPathPrefix(state.current.http.url),
++    limit: resolveRequestQueueLimit({
++      serverUrl: input.http.url,
++      pageOrigin: globalThis.location?.origin,
++      nextHopProtocol: detectPageNextHopProtocol(),
++    }),
+   })
+ 
+   // Keeps the endpoint as plain values: a plugin's endpoint can be a store proxy that already reads the next password,
+diff --git a/packages/app/src/runtime/server/request-queue-machine.test.ts b/packages/app/src/runtime/server/request-queue-machine.test.ts
+index 51e5002c..e9205019 100644
+--- a/packages/app/src/runtime/server/request-queue-machine.test.ts
++++ b/packages/app/src/runtime/server/request-queue-machine.test.ts
+@@ -2,6 +2,10 @@ import { describe, expect, test } from "bun:test"
+ import {
+   classifyRequest,
+   createRequestQueueState,
++  REQUEST_QUEUE_H2_LIMIT,
++  REQUEST_QUEUE_LIMIT,
++  REQUEST_STALL_MS,
++  resolveRequestQueueLimit,
+   selectInflightCount,
+   selectQueuedCount,
+   transitionRequestQueue,
+@@ -149,3 +153,75 @@ describe("classifyRequest", () => {
+     expect(classifyRequest("GET", new URL("http://server/opencode-other/api/event"), "/opencode").bypass).toBe(false)
+   })
+ })
++
++describe("request queue defaults and resolveRequestQueueLimit", () => {
++  test("exports expected queue limits and high-RTT stall threshold", () => {
++    expect(REQUEST_STALL_MS).toBe(8_000)
++    expect(REQUEST_QUEUE_LIMIT).toBe(4)
++    expect(REQUEST_QUEUE_H2_LIMIT).toBe(6)
++  })
++
++  test("raises concurrency to REQUEST_QUEUE_H2_LIMIT only for same-origin multiplexed HTTP/2 or HTTP/3", () => {
++    expect(
++      resolveRequestQueueLimit({
++        serverUrl: "https://portal.example/opencode",
++        pageOrigin: "https://portal.example",
++        nextHopProtocol: "h2",
++      }),
++    ).toBe(REQUEST_QUEUE_H2_LIMIT)
++
++    expect(
++      resolveRequestQueueLimit({
++        serverUrl: "/opencode",
++        pageOrigin: "https://portal.example",
++        nextHopProtocol: " H3 ",
++      }),
++    ).toBe(REQUEST_QUEUE_H2_LIMIT)
++
++    expect(
++      resolveRequestQueueLimit({
++        serverUrl: "https://portal.example/opencode",
++        pageOrigin: "https://portal.example",
++        nextHopProtocol: "h3-29",
++      }),
++    ).toBe(REQUEST_QUEUE_H2_LIMIT)
++
++    expect(resolveRequestQueueLimit({ nextHopProtocol: "h2" })).toBe(REQUEST_QUEUE_H2_LIMIT)
++  })
++
++  test("falls back to REQUEST_QUEUE_LIMIT for HTTP/1.1, unknown protocol, cross-origin serverUrl, or invalid URL", () => {
++    expect(
++      resolveRequestQueueLimit({
++        serverUrl: "https://portal.example/opencode",
++        pageOrigin: "https://portal.example",
++        nextHopProtocol: "http/1.1",
++      }),
++    ).toBe(REQUEST_QUEUE_LIMIT)
++
++    expect(
++      resolveRequestQueueLimit({
++        serverUrl: "https://portal.example/opencode",
++        pageOrigin: "https://portal.example",
++        nextHopProtocol: "",
++      }),
++    ).toBe(REQUEST_QUEUE_LIMIT)
++
++    expect(resolveRequestQueueLimit()).toBe(REQUEST_QUEUE_LIMIT)
++
++    expect(
++      resolveRequestQueueLimit({
++        serverUrl: "https://other.example/opencode",
++        pageOrigin: "https://portal.example",
++        nextHopProtocol: "h2",
++      }),
++    ).toBe(REQUEST_QUEUE_LIMIT)
++
++    expect(
++      resolveRequestQueueLimit({
++        serverUrl: "http://[invalid",
++        pageOrigin: "https://portal.example",
++        nextHopProtocol: "h2",
++      }),
++    ).toBe(REQUEST_QUEUE_LIMIT)
++  })
++})
+diff --git a/packages/app/src/runtime/server/request-queue-machine.ts b/packages/app/src/runtime/server/request-queue-machine.ts
+index 6f70da99..38232156 100644
+--- a/packages/app/src/runtime/server/request-queue-machine.ts
++++ b/packages/app/src/runtime/server/request-queue-machine.ts
+@@ -1,15 +1,43 @@
+-// Chromium allows six connections per origin. The event stream holds one for the life of the
+-// connection and health probes use their own fetch, so the app's API calls stay below that or
+-// a burst stalls probes and user actions inside the browser where nothing can observe it.
++// Chromium allows six connections per origin on HTTP/1.1. The event stream holds one for the life
++// of the connection and health probes use their own fetch, so HTTP/1.1 API calls stay below that
++// or a burst stalls probes and user actions inside the browser where nothing can observe it.
+ export const REQUEST_QUEUE_LIMIT = 4
+ 
++// Same-origin multiplexed HTTP/2 / HTTP/3 deployments share a single connection without hitting
++// the browser's 6-socket HTTP/1.1 pool cap, so cold-start bursts can drain in fewer RTT waves.
++export const REQUEST_QUEUE_H2_LIMIT = 6
++
+ // Endpoints that shell out to git or walk the filesystem take seconds on a large repository. They
+ // may hold at most this many slots, so a session mount's small reads never queue behind them.
+ export const REQUEST_QUEUE_SLOW_LIMIT = 2
+ 
+-// A mount legitimately fires a dozen requests at once; only a request that has waited this long
+-// for a slot indicates the server is not keeping up.
+-export const REQUEST_STALL_MS = 2_000
++// A cold-start mount legitimately fires ~18 requests at once; over 350–500 ms RTT reverse-tunnel
++// links those waves take ~2.5 s to drain even when every response succeeds. Only a request that
++// has waited 8 s for a slot indicates the server is genuinely stalling.
++export const REQUEST_STALL_MS = 8_000
++
++export function resolveRequestQueueLimit(options?: {
++  serverUrl?: string
++  pageOrigin?: string
++  nextHopProtocol?: string
++}): number {
++  const protocol = options?.nextHopProtocol?.trim().toLowerCase() ?? ""
++  if (protocol !== "h2" && protocol !== "h3" && !protocol.startsWith("h3-")) {
++    return REQUEST_QUEUE_LIMIT
++  }
++  const serverUrl = options?.serverUrl?.trim() ?? ""
++  const pageOrigin = options?.pageOrigin?.trim() ?? ""
++  if (serverUrl && pageOrigin) {
++    try {
++      if (new URL(serverUrl, pageOrigin).origin !== pageOrigin) {
++        return REQUEST_QUEUE_LIMIT
++      }
++    } catch {
++      return REQUEST_QUEUE_LIMIT
++    }
++  }
++  return REQUEST_QUEUE_H2_LIMIT
++}
+ 
+ export const REQUEST_STALL_COOLDOWN_MS = 10_000
+ 
+diff --git a/packages/app/src/runtime/server/request-queue.test.ts b/packages/app/src/runtime/server/request-queue.test.ts
+index 1474ab14..b5b5dd9e 100644
+--- a/packages/app/src/runtime/server/request-queue.test.ts
++++ b/packages/app/src/runtime/server/request-queue.test.ts
+@@ -1,4 +1,4 @@
+-import { describe, expect, test } from "bun:test"
++import { describe, expect, jest, test } from "bun:test"
+ import { createRequestQueue } from "./request-queue"
+ import type { RequestStallSnapshot } from "./request-queue-machine"
+ 
+@@ -312,4 +312,92 @@ describe("createRequestQueue", () => {
+     await new Promise((resolve) => setTimeout(resolve, 20))
+     expect(input.logs).toHaveLength(2)
+   })
++
++  test("18-request high-RTT cold-start burst drains cleanly with default stallMs at limit 4 and limit 6", async () => {
++    const coldStartPaths = [
++      "/api/location",
++      "/api/project",
++      "/api/session",
++      "/api/command",
++      "/api/vcs",
++      "/api/vcs/diff",
++      "/api/worktree",
++      "/api/provider",
++      "/api/model",
++      "/api/integration",
++      "/api/config",
++      "/api/agent",
++      "/api/tool",
++      "/api/mcp",
++      "/api/lsp",
++      "/api/formatter",
++      "/api/permission",
++      "/api/session/ses_1",
++    ]
++    const flushMicrotasks = async () => {
++      for (let i = 0; i < 6; i++) await Promise.resolve()
++    }
++
++    for (const limit of [4, 6]) {
++      jest.useFakeTimers()
++      try {
++        const input = setup({ limit, stallMs: undefined })
++        const responses = coldStartPaths.map((path) => input.queue.fetch(`http://server${path}`))
++        await flushMicrotasks()
++        expect(input.queue.inflight()).toBe(limit)
++        expect(input.queue.queued()).toBe(coldStartPaths.length - limit)
++
++        let waves = 0
++        while (input.pending.length > 0) {
++          waves++
++          input.tick(500)
++          jest.advanceTimersByTime(500)
++          input.pending.splice(0).forEach((item) => item.resolve())
++          await flushMicrotasks()
++        }
++
++        await Promise.all(responses)
++        expect(waves).toBeGreaterThanOrEqual(3)
++        expect(input.queue.inflight()).toBe(0)
++        expect(input.queue.queued()).toBe(0)
++        expect(input.logs).toEqual([])
++        input.queue.dispose()
++      } finally {
++        jest.useRealTimers()
++      }
++    }
++  })
++
++  test("a genuine multi-second stall with default stallMs still emits server thrashing detected", async () => {
++    jest.useFakeTimers()
++    try {
++      const input = setup({ limit: 4, stallMs: undefined })
++      const requests = Array.from({ length: 6 }, (_, index) =>
++        input.queue.fetch(`http://server/api/wedged-${index}`).catch(() => undefined),
++      )
++      for (let i = 0; i < 6; i++) await Promise.resolve()
++
++      expect(input.queue.inflight()).toBe(4)
++      expect(input.queue.queued()).toBe(2)
++
++      // Below 8 s: no false-positive warning
++      input.tick(7_999)
++      jest.advanceTimersByTime(7_999)
++      expect(input.logs).toEqual([])
++
++      // At 8 s: genuine stall is reported
++      input.tick(1)
++      jest.advanceTimersByTime(1)
++      expect(input.logs).toHaveLength(1)
++      expect(input.logs[0]!.message).toBe("server thrashing detected")
++      expect(input.logs[0]!.data.limit).toBe(4)
++      expect(input.logs[0]!.data.inflight).toHaveLength(4)
++      expect(input.logs[0]!.data.queued).toHaveLength(2)
++
++      input.queue.dispose()
++      await Promise.all(requests)
++    } finally {
++      jest.useRealTimers()
++    }
++  })
+ })
 diff --git a/packages/app/src/session/screen.tsx b/packages/app/src/session/screen.tsx
 index fa9b866d..857f3b50 100644
 --- a/packages/app/src/session/screen.tsx

@@ -468,14 +468,22 @@ export function normalizeSessionList(raw, { now = Date.now() } = {}) {
 }
 
 /**
- * Extract project working directory path from `/api/project` or `/api/path` payloads,
+ * Extract project working directory path from `/api/location` or `/api/project` payloads,
  * falling back to session directory metadata.
  */
 export function extractProjectPath(projectInfo, sessionsList = [], activeId = null) {
+  const keys = ['worktree', 'directory', 'canonical', 'cwd', 'path']
   const pickFromObj = (obj) => {
     if (!obj || typeof obj !== 'object') return ''
-    for (const key of ['worktree', 'directory', 'cwd', 'path']) {
+    for (const key of keys) {
       if (typeof obj[key] === 'string' && obj[key].trim()) return obj[key].trim()
+    }
+    if (obj.project && typeof obj.project === 'object') {
+      for (const key of keys) {
+        if (typeof obj.project[key] === 'string' && obj.project[key].trim()) {
+          return obj.project[key].trim()
+        }
+      }
     }
     return ''
   }
@@ -1014,7 +1022,7 @@ export function mountOpenCodeBridge(
   async function fetchProjectInfoOnce() {
     if (destroyed || projectFetched || !doFetch) return
     projectFetched = true
-    for (const ep of [`${opencodeBase}/api/project`, `${opencodeBase}/api/path`]) {
+    for (const ep of [`${opencodeBase}/api/location`, `${opencodeBase}/api/project`]) {
       try {
         const res = await doFetch(ep, { headers: { Accept: 'application/json' } })
         if (!res.ok) continue
