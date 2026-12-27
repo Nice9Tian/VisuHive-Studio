@@ -1,6 +1,7 @@
 // 工作区入口：解析运行时配置，挂载 Workspace App Shell（左侧切换栏 + OpenCode/PromptCut/Canvas 舞台），
 // 按模式渲染 OpenCode 演示底图或真实 OpenCode 2.4.4 同源 iframe 桥接层，再挂载常驻共享协作层。
 import './opencode/bridge.css'
+import { getLocale, syncSubmoduleLocales, t } from './i18n/index.js'
 import { resolveRuntimeConfig } from './config.js'
 import { mountShell } from './shell/shell.js'
 import { mountReplica, setColorScheme } from './replica/replica.js'
@@ -11,6 +12,10 @@ import { startLiveCollab } from './overlay/core/transport.js'
 import { startDemo } from './demo/demo.js'
 
 const LIVE_THEME_KEY = 'yj-studio-theme'
+const activeLocale = getLocale()
+document.documentElement.lang = activeLocale
+document.title = t('app.title')
+syncSubmoduleLocales(activeLocale)
 const params = new URLSearchParams(location.search)
 const config = resolveRuntimeConfig()
 

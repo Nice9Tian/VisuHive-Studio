@@ -34,7 +34,7 @@ export function createDisposer(ctx) {
         try {
           fns.pop()()
         } catch (e) {
-          console.error('[yj] 卸载出错', e)
+          console.error('[yj] dispose error', e)
         }
       }
     },

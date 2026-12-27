@@ -7,10 +7,20 @@ import { normalizeSameOriginPath } from '../config.js'
 import { sessions, project } from '../replica/data.js'
 import { colorStyle, initialOf } from '../overlay/core/palette.js'
 import {
+  DEFAULT_LOCALE,
+  LOCALES,
+  getLocale,
+  joinList,
+  switchLocale,
+  syncPromptCutLocale,
+  t,
+} from '../i18n/index.js'
+import {
   createInitialDraftsState,
   fetchPromptCutDrafts,
   applyDraftsSnapshot,
   planOpenDraft,
+  buildPromptCutUrl,
 } from './drafts.js'
 
 const VALID_TOOLS = ['opencode', 'promptcut', 'canvas']
@@ -33,6 +43,7 @@ const ICONS = {
     '<path d="M3.2 2.4h6.3L12.8 5.7v7.9H3.2z"/><path d="M9.5 2.4v3.3h3.3"/><path d="M5.4 10.6l3.9-3.9 1.2 1.2-3.9 3.9-1.6.4z"/>',
   sun: '<circle cx="8" cy="8" r="3"/><path d="M8 1.6v1.5M8 12.9v1.5M1.6 8h1.5M12.9 8h1.5M3.5 3.5l1.1 1.1M11.4 11.4l1.1 1.1M3.5 12.5l1.1-1.1M11.4 4.6l1.1-1.1"/>',
   moon: '<path d="M12.8 10.2A5.2 5.2 0 0 1 5.8 3.2a5.4 5.4 0 1 0 7 7z"/>',
+  globe: '<circle cx="8" cy="8" r="6"/><path d="M2 8h12M8 2a9.2 9.2 0 0 1 0 12M8 2a9.2 9.2 0 0 0 0 12"/>',
   reload: '<path d="M13 8a5 5 0 1 1-1.3-3.4M13 2.8v2.6h-2.6"/>',
   ext: '<path d="M9.5 2.5h4v4M13.5 2.5L7.8 8.2M12 9v3.5a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1H7"/>',
   collapse: '<rect x="2" y="2.5" width="12" height="11" rx="1.8"/><path d="M6 2.5v11M10.5 6.3L8.7 8l1.8 1.7"/>',
@@ -59,37 +70,74 @@ const svg = (name, cls = 'yj-rail-ic') => `<svg class="${cls}" viewBox="0 0 16 1
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, Math.round(v)))
 
 const DEFAULT_PC_SECTIONS = [
-  { id: 'library', label: '素材库', icon: 'sec_media' },
-  { id: 'animations', label: '动画', icon: 'sec_anim' },
-  { id: 'effects', label: '特效', icon: 'sec_fx' },
-  { id: 'edit', label: '编辑', icon: 'sec_edit' },
-  { id: 'captions', label: '字幕', icon: 'sec_sub' },
+  { id: 'library', label: t('pc.section.library'), icon: 'sec_media' },
+  { id: 'animations', label: t('pc.section.animations'), icon: 'sec_anim' },
+  { id: 'effects', label: t('pc.section.effects'), icon: 'sec_fx' },
+  { id: 'edit', label: t('pc.section.edit'), icon: 'sec_edit' },
+  { id: 'captions', label: t('pc.section.captions'), icon: 'sec_sub' },
 ]
 
 const INITIAL_CANVASES = [
   {
     id: 'team-poster',
-    name: '团队海报主视觉',
-    subtitle: 'VibeFrontend 视觉画布 · 16:9 封面与分镜',
-    refNote: '已导出素材供「团队介绍」剪辑引用',
-    refDraftName: '团队介绍',
+    name: t('canvas.seed.teamPoster.name'),
+    subtitle: t('canvas.seed.teamPoster.sub'),
+    refNote: t('canvas.seed.teamPoster.refNote'),
+    refDraftId: 'seed-team',
+    refDraftName: t('pc.seed.team'),
   },
   {
     id: 'product-arch',
-    name: '产品架构图',
-    subtitle: 'VibeFrontend 视觉画布 · 工作区架构示意',
-    refNote: '已导出素材供「产品介绍」剪辑引用',
-    refDraftName: '产品介绍',
+    name: t('canvas.seed.productFlow.name'),
+    subtitle: t('canvas.seed.productFlow.sub'),
+    refNote: t('canvas.seed.productFlow.refNote'),
+    refDraftId: 'seed-product',
+    refDraftName: t('pc.seed.product'),
   },
 ]
 
 function iconForSection(sec) {
   const id = String(sec.id || '').toLowerCase()
   const label = String(sec.label || '')
-  if (id.includes('media') || id.includes('lib') || id.includes('asset') || id.includes('material') || label.includes('素材')) return 'sec_media'
-  if (id.includes('anim') || id.includes('motion') || label.includes('动画')) return 'sec_anim'
-  if (id.includes('fx') || id.includes('effect') || id.includes('filter') || label.includes('特效')) return 'sec_fx'
-  if (id.includes('sub') || id.includes('cap') || id.includes('text') || label.includes('字幕')) return 'sec_sub'
+  const lower = label.toLowerCase()
+  if (
+    id.includes('media') ||
+    id.includes('lib') ||
+    id.includes('asset') ||
+    id.includes('material') ||
+    label.includes('素材') ||
+    lower.includes('library') ||
+    lower.includes('media') ||
+    lower.includes('asset') ||
+    label.includes('ライブラリ')
+  ) return 'sec_media'
+  if (
+    id.includes('anim') ||
+    id.includes('motion') ||
+    label.includes('动画') ||
+    lower.includes('anim') ||
+    lower.includes('motion') ||
+    label.includes('アニメ') ||
+    label.includes('モーション')
+  ) return 'sec_anim'
+  if (
+    id.includes('fx') ||
+    id.includes('effect') ||
+    id.includes('filter') ||
+    label.includes('特效') ||
+    lower.includes('effect') ||
+    lower.includes('filter') ||
+    label.includes('エフェクト')
+  ) return 'sec_fx'
+  if (
+    id.includes('sub') ||
+    id.includes('cap') ||
+    id.includes('text') ||
+    label.includes('字幕') ||
+    lower.includes('caption') ||
+    lower.includes('subtitle') ||
+    label.includes('テロップ')
+  ) return 'sec_sub'
   return 'sec_edit'
 }
 
@@ -127,17 +175,22 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
     trailingSlash: true,
   })
 
+  const activeLocale = getLocale()
+  const langOptionsHtml = LOCALES.map(
+    (l) => `<option value="${esc(l.id)}"${l.id === activeLocale ? ' selected' : ''}>${esc(l.label)}</option>`,
+  ).join('')
+
   root.innerHTML = `
   <div class="yj-shell" data-shell-tool="${startTool}" data-nav="${startNav}">
     <div class="yj-drag-shield" data-drag-shield></div>
 
-    <!-- 100% 全宽不断裂的顶部统一导航栏（桌面端） -->
+    <!-- Full-width desktop top navigation bar -->
     <header class="yj-global-bar" data-shell-header>
       <div class="yj-bar-brand">
-        <div class="yj-brand" title="yj-studio 工作区">YJ</div>
-        <span class="yj-brand-title">yj-studio</span>
+        <div class="yj-brand" title="${esc(t('app.brandTooltip'))}">YJ</div>
+        <span class="yj-brand-title">${esc(t('app.brandTitle'))}</span>
         <span class="yj-brand-proj" data-brand-proj>${esc(isLiveMode ? 'OpenCode' : project.name)}</span>
-        <button type="button" class="yj-tool-btn" data-nav-cycle title="收起 / 展开侧边栏" aria-label="切换侧边栏模式">
+        <button type="button" class="yj-tool-btn" data-nav-cycle title="${esc(t('shell.collapseSidebar'))}" aria-label="${esc(t('shell.toggleSidebarAria'))}">
           <span data-nav-icon>${svg(startNav === 'flat' ? 'collapse' : 'expand')}</span>
         </button>
       </div>
@@ -147,69 +200,77 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
       <div class="yj-bar-context">
         <div class="yj-bar-ctx-group" data-ctx="promptcut">
           <span class="yj-tool-ic-badge">${svg('promptcut')}</span>
-          <span class="yj-tool-name" data-pc-project-name>${esc(isLiveMode ? '剪辑' : '产品介绍')}</span>
-          <span class="yj-dirty-dot" data-pc-dirty title="有未保存更改"></span>
+          <span class="yj-tool-name" data-pc-project-name>${esc(isLiveMode ? t('pc.title') : t('pc.seed.product'))}</span>
+          <span class="yj-dirty-dot" data-pc-dirty title="${esc(t('pc.unsavedChanges'))}"></span>
           <span class="yj-bar-sep"></span>
-          <button type="button" class="yj-tool-btn" data-pc-cmd="undo" title="撤销" disabled>${svg('undo', 'oc-i')}</button>
-          <button type="button" class="yj-tool-btn" data-pc-cmd="redo" title="重做" disabled>${svg('redo', 'oc-i')}</button>
+          <button type="button" class="yj-tool-btn" data-pc-cmd="undo" title="${esc(t('common.undo'))}" disabled>${svg('undo', 'oc-i')}</button>
+          <button type="button" class="yj-tool-btn" data-pc-cmd="redo" title="${esc(t('common.redo'))}" disabled>${svg('redo', 'oc-i')}</button>
           <span class="yj-tool-status" data-pc-status>
             <span class="yj-tool-dot"></span>
-            <span data-pc-status-text>连接中</span>
+            <span data-pc-status-text>${esc(t('pc.connecting'))}</span>
           </span>
         </div>
 
         <div class="yj-bar-ctx-group" data-ctx="opencode">
           <span class="yj-tool-ic-badge">${svg('opencode')}</span>
-          <span class="yj-tool-name" data-oc-bar-title>会话</span>
+          <span class="yj-tool-name" data-oc-bar-title>${esc(t('oc.session'))}</span>
           <span class="yj-tool-meta" data-oc-bar-meta></span>
         </div>
 
         <div class="yj-bar-ctx-group" data-ctx="canvas">
           <span class="yj-tool-ic-badge">${svg('canvas')}</span>
-          <span class="yj-tool-name" data-canvas-bar-title>团队海报主视觉</span>
-          <span class="yj-tool-status"><span class="yj-tool-dot"></span><span>VibeFrontend 预留</span></span>
+          <span class="yj-tool-name" data-canvas-bar-title>${esc(INITIAL_CANVASES[0].name)}</span>
+          <span class="yj-tool-status"><span class="yj-tool-dot"></span><span>${esc(t('canvas.badge'))}</span></span>
         </div>
       </div>
 
       <div class="yj-bar-actions" data-shell-header-actions>
         <span class="yj-pc-bar-acts">
-          <button type="button" class="yj-bar-pill" data-pc-cmd="openProjects" title="打开项目列表">
-            ${svg('folder')}<span>项目</span>
+          <button type="button" class="yj-bar-pill" data-pc-cmd="openProjects" title="${esc(t('pc.openProjects'))}">
+            ${svg('folder')}<span>${esc(t('pc.projects'))}</span>
           </button>
-          <button type="button" class="yj-bar-pill" data-pc-cmd="openVoice" title="配音与语音设置">
-            ${svg('mic')}<span>配音</span>
+          <button type="button" class="yj-bar-pill" data-pc-cmd="openVoice" title="${esc(t('pc.openVoice'))}">
+            ${svg('mic')}<span>${esc(t('pc.voice'))}</span>
           </button>
-          <button type="button" class="yj-bar-pill is-primary" data-pc-cmd="openExport" title="导出视频">
-            ${svg('export')}<span>导出视频</span>
+          <button type="button" class="yj-bar-pill is-primary" data-pc-cmd="openExport" title="${esc(t('pc.exportVideo'))}">
+            ${svg('export')}<span>${esc(t('pc.exportVideo'))}</span>
           </button>
           <span class="yj-bar-sep"></span>
-          <button type="button" class="yj-tool-btn" data-pc-reload title="重新加载 PromptCut">${svg('reload', 'oc-i')}</button>
-          <button type="button" class="yj-tool-btn" data-pc-open title="在新标签页打开 PromptCut">${svg('ext', 'oc-i')}</button>
+          <button type="button" class="yj-tool-btn" data-pc-reload title="${esc(t('pc.reload'))}">${svg('reload', 'oc-i')}</button>
+          <button type="button" class="yj-tool-btn" data-pc-open title="${esc(t('pc.openNewTab'))}">${svg('ext', 'oc-i')}</button>
         </span>
         <span class="yj-bar-sep"></span>
-        <button type="button" class="yj-tool-btn" data-shell-theme title="切换浅色 / 深色主题" aria-label="切换主题">
+        <label class="yj-lang-wrap" title="${esc(t('common.switchLanguage'))}">
+          ${svg('globe', 'yj-lang-ic')}
+          <select class="yj-lang-select" data-shell-lang aria-label="${esc(t('common.switchLanguage'))}">${langOptionsHtml}</select>
+        </label>
+        <button type="button" class="yj-tool-btn" data-shell-theme title="${esc(t('shell.toggleTheme'))}" aria-label="${esc(t('shell.toggleThemeAria'))}">
           <span data-theme-icon>${svg('moon')}</span>
         </button>
       </div>
     </header>
 
-    <!-- 移动端 Plan A 顶部导航栏（List 模式 / Detail 居中双行模式） -->
+    <!-- Mobile top navigation bar -->
     <header class="yj-mob-topbar" data-mob-topbar>
       <div class="yj-mob-bar-list">
         <div class="yj-mob-list-brand">
           <div class="yj-brand">YJ</div>
-          <span class="yj-brand-title">yj-studio</span>
-          <span class="yj-mob-list-tabname" data-mob-list-tabname>· 会话</span>
+          <span class="yj-brand-title">${esc(t('app.brandTitle'))}</span>
+          <span class="yj-mob-list-tabname" data-mob-list-tabname>${esc(t('shell.mobileListTabPrefix', { tab: t('tab.opencode') }))}</span>
         </div>
         <div class="yj-mob-list-actions">
-          <button type="button" class="yj-tool-btn" data-shell-theme title="切换浅色 / 深色主题" aria-label="切换主题">
+          <label class="yj-lang-mob-btn" title="${esc(t('common.switchLanguage'))}">
+            ${svg('globe')}
+            <select class="yj-lang-mob-select" data-shell-lang aria-label="${esc(t('common.switchLanguage'))}">${langOptionsHtml}</select>
+          </label>
+          <button type="button" class="yj-tool-btn" data-shell-theme title="${esc(t('shell.toggleTheme'))}" aria-label="${esc(t('shell.toggleThemeAria'))}">
             <span data-theme-icon>${svg('moon')}</span>
           </button>
-          <button type="button" class="yj-tool-btn yj-mobile-chat-btn" data-mobile-chat-toggle title="团队聊天" aria-label="团队聊天">
+          <button type="button" class="yj-tool-btn yj-mobile-chat-btn" data-mobile-chat-toggle title="${esc(t('shell.teamChat'))}" aria-label="${esc(t('shell.teamChat'))}">
             ${svg('chat')}
             <span class="yj-mobile-chat-badge" data-mobile-chat-badge hidden></span>
           </button>
-          <button type="button" class="yj-mob-online-pill" data-mobile-online-trigger title="查看在线成员">
+          <button type="button" class="yj-mob-online-pill" data-mobile-online-trigger title="${esc(t('shell.viewOnlineMembers'))}">
             <span class="yj-mob-online-dot"></span>
             <span data-mob-online-count>4</span>
           </button>
@@ -217,19 +278,19 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
       </div>
 
       <div class="yj-mob-bar-detail">
-        <button type="button" class="yj-mob-back-btn" data-mobile-back title="返回列表" aria-label="返回列表">
+        <button type="button" class="yj-mob-back-btn" data-mobile-back title="${esc(t('shell.backToList'))}" aria-label="${esc(t('shell.backToList'))}">
           ${svg('back')}
         </button>
-        <button type="button" class="yj-mob-detail-center" data-mobile-online-trigger title="查看在线成员">
-          <span class="yj-mob-detail-title" data-mob-detail-title>重构登录页</span>
+        <button type="button" class="yj-mob-detail-center" data-mobile-online-trigger title="${esc(t('shell.viewOnlineMembers'))}">
+          <span class="yj-mob-detail-title" data-mob-detail-title></span>
           <span class="yj-mob-detail-sub">
             <span class="yj-mob-online-dot"></span>
-            <span data-mob-detail-sub>4人在线</span>
+            <span data-mob-detail-sub>${esc(t('shell.onlineCount', { n: 4 }))}</span>
           </span>
         </button>
         <div class="yj-mob-detail-right">
-          <button type="button" class="yj-mob-export-btn" data-pc-cmd="openExport" title="导出视频">导出</button>
-          <button type="button" class="yj-mob-icon-40 yj-mobile-chat-btn" data-mobile-chat-toggle title="团队聊天" aria-label="团队聊天">
+          <button type="button" class="yj-mob-export-btn" data-pc-cmd="openExport" title="${esc(t('pc.exportVideo'))}">${esc(t('pc.export'))}</button>
+          <button type="button" class="yj-mob-icon-40 yj-mobile-chat-btn" data-mobile-chat-toggle title="${esc(t('shell.teamChat'))}" aria-label="${esc(t('shell.teamChat'))}">
             ${svg('chat')}
             <span class="yj-mobile-chat-badge" data-mobile-chat-badge hidden></span>
           </button>
@@ -237,14 +298,14 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
       </div>
     </header>
 
-    <!-- 模式 1：统一平铺多文档侧栏 (nav=flat) -->
-    <aside class="yj-sidebar" data-yj-sidebar-flat aria-label="工作区侧边栏">
+    <!-- Mode 1: Flat multi-document sidebar (nav=flat) -->
+    <aside class="yj-sidebar" data-yj-sidebar-flat aria-label="${esc(t('shell.sidebarAria'))}">
       <div class="yj-sb-scroll">
         <div class="yj-sb-section">
           <div class="yj-sb-sec-head">
-            <span class="yj-sb-sec-label">剪辑</span>
-            <button type="button" class="yj-sb-add-btn" data-create-draft title="新建剪辑">
-              ${svg('plus')}<span>新建</span>
+            <span class="yj-sb-sec-label">${esc(t('tab.promptcut'))}</span>
+            <button type="button" class="yj-sb-add-btn" data-create-draft title="${esc(t('shell.newEdit'))}">
+              ${svg('plus')}<span>${esc(t('common.new'))}</span>
             </button>
           </div>
           <div class="yj-sb-list" data-flat-drafts></div>
@@ -254,9 +315,9 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
 
         <div class="yj-sb-section">
           <div class="yj-sb-sec-head">
-            <span class="yj-sb-sec-label">画布</span>
-            <button type="button" class="yj-sb-add-btn" data-create-canvas title="新建画布">
-              ${svg('plus')}<span>新建</span>
+            <span class="yj-sb-sec-label">${esc(t('tab.canvas'))}</span>
+            <button type="button" class="yj-sb-add-btn" data-create-canvas title="${esc(t('shell.newCanvas'))}">
+              ${svg('plus')}<span>${esc(t('common.new'))}</span>
             </button>
           </div>
           <div class="yj-sb-list" data-flat-canvases></div>
@@ -266,9 +327,9 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
 
         <div class="yj-sb-section">
           <div class="yj-sb-sec-head">
-            <span class="yj-sb-sec-label">会话</span>
-            <button type="button" class="yj-sb-add-btn" data-new-session title="新建会话">
-              ${svg('plus')}<span>新建</span>
+            <span class="yj-sb-sec-label">${esc(t('tab.opencode'))}</span>
+            <button type="button" class="yj-sb-add-btn" data-new-session title="${esc(t('shell.newSession'))}">
+              ${svg('plus')}<span>${esc(t('common.new'))}</span>
             </button>
           </div>
           <div class="yj-sb-list" data-flat-sessions></div>
@@ -276,55 +337,54 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
       </div>
     </aside>
 
-    <!-- 模式 2：紧凑图标栏 (nav=rail) -->
-    <nav class="yj-app-rail" aria-label="工作区应用切换">
+    <!-- Mode 2: Compact icon rail (nav=rail) -->
+    <nav class="yj-app-rail" aria-label="${esc(t('shell.appRailAria'))}">
       <div class="yj-rail-nav">
-        <button type="button" class="yj-rail-btn" data-rail-cat="promptcut" title="剪辑列表">
+        <button type="button" class="yj-rail-btn" data-rail-cat="promptcut" title="${esc(t('shell.listEdits'))}">
           ${svg('promptcut')}
-          <span class="yj-rail-label">剪辑</span>
+          <span class="yj-rail-label">${esc(t('tab.promptcut'))}</span>
         </button>
-        <button type="button" class="yj-rail-btn" data-rail-cat="canvas" title="画布列表">
+        <button type="button" class="yj-rail-btn" data-rail-cat="canvas" title="${esc(t('shell.listCanvases'))}">
           ${svg('canvas')}
-          <span class="yj-rail-label">画布</span>
+          <span class="yj-rail-label">${esc(t('tab.canvas'))}</span>
         </button>
-        <button type="button" class="yj-rail-btn" data-rail-cat="opencode" title="会话列表">
+        <button type="button" class="yj-rail-btn" data-rail-cat="opencode" title="${esc(t('shell.listSessions'))}">
           ${svg('opencode')}
-          <span class="yj-rail-label">会话</span>
+          <span class="yj-rail-label">${esc(t('tab.opencode'))}</span>
         </button>
       </div>
     </nav>
 
-    <!-- Rail 模式下的推挤式分类面板（切换条目时保持展开） -->
-    <aside class="yj-rail-drawer" data-yj-sidebar-drawer aria-label="分类列表抽屉">
+    <!-- Rail mode drawer -->
+    <aside class="yj-rail-drawer" data-yj-sidebar-drawer aria-label="${esc(t('shell.drawerAria'))}">
       <div class="yj-rail-drawer-head">
-        <span class="yj-rail-drawer-title" data-drawer-title>会话</span>
+        <span class="yj-rail-drawer-title" data-drawer-title>${esc(t('tab.opencode'))}</span>
         <div style="display:flex;gap:2px;">
-          <button type="button" class="yj-tool-btn" data-nav-toggle="flat" title="固定展开侧边栏">${svg('expand')}</button>
-          <button type="button" class="yj-tool-btn" data-drawer-close title="关闭面板">${svg('close')}</button>
+          <button type="button" class="yj-tool-btn" data-nav-toggle="flat" title="${esc(t('shell.pinSidebar'))}">${svg('expand')}</button>
+          <button type="button" class="yj-tool-btn" data-drawer-close title="${esc(t('shell.closePanel'))}">${svg('close')}</button>
         </div>
       </div>
       <div class="yj-rail-drawer-body" data-drawer-list></div>
       <div class="yj-rail-drawer-foot" data-drawer-foot></div>
     </aside>
 
-    <!-- 左侧 8px 拖拽调宽手柄 -->
-    <div class="yj-resize-handle yj-resize-left" data-left-resize title="拖拽调整左侧面板宽度"></div>
+    <!-- Resize handles -->
+    <div class="yj-resize-handle yj-resize-left" data-left-resize></div>
 
-    <!-- 右侧停靠式 12px 圆角文件面板槽位 + 8px 拖拽调宽手柄 -->
     <div class="yj-right-files-slot" data-right-files-slot></div>
-    <div class="yj-resize-handle yj-resize-right" data-right-resize title="拖拽调整右侧文件面板宽度"></div>
+    <div class="yj-resize-handle yj-resize-right" data-right-resize></div>
 
-    <!-- 全局统一右侧 56px 工具栏（全三工具共享：PromptCut 含 5 工具 + 分割线 + 文件；OpenCode/Canvas 含文件） -->
-    <aside class="yj-right-rail" data-right-rail aria-label="右侧工具栏">
+    <!-- Global right 56px tool rail -->
+    <aside class="yj-right-rail" data-right-rail aria-label="${esc(t('shell.rightRailAria'))}">
       <div class="yj-pc-sections-wrap" data-pc-right-sections></div>
-      <button type="button" class="yj-pc-sec-btn" data-toggle-files title="工作区文件面板" aria-pressed="false">
+      <button type="button" class="yj-pc-sec-btn" data-toggle-files title="${esc(t('shell.filesPanel'))}" aria-pressed="false">
         ${svg('folder')}
-        <span class="yj-pc-sec-label">文件</span>
+        <span class="yj-pc-sec-label">${esc(t('tab.files'))}</span>
         <span class="yj-files-badge" data-files-badge></span>
       </button>
     </aside>
 
-    <!-- 中间主舞台 -->
+    <!-- Center stage -->
     <div class="yj-stage">
       <section class="yj-view" data-view="opencode">
         <div id="oc-app"></div>
@@ -334,12 +394,12 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
         <div class="yj-pc-body">
           <div class="yj-pc-loading" data-pc-loading>
             <div class="yj-pc-spinner"></div>
-            <div data-pc-loading-text>正在加载 PromptCut 视觉编辑器…</div>
+            <div data-pc-loading-text>${esc(t('pc.loading'))}</div>
           </div>
           <iframe
             class="yj-pc-frame"
             data-pc-frame
-            title="PromptCut 视觉编辑器"
+            title="PromptCut"
             allow="clipboard-read; clipboard-write"
           ></iframe>
         </div>
@@ -350,26 +410,26 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
       </section>
     </div>
 
-    <!-- 移动端二级列表页（会话 / 剪辑 / 画布） -->
-    <section class="yj-mobile-list-view" data-mobile-list-view aria-label="移动端文档列表"></section>
+    <!-- Mobile list view -->
+    <section class="yj-mobile-list-view" data-mobile-list-view aria-label="${esc(t('shell.mobileTabsAria'))}"></section>
 
-    <!-- 移动端 4-Tab 底部导航栏（会话 / 剪辑 / 画布 / 文件） -->
-    <nav class="yj-mobile-tabbar" data-mobile-tabbar aria-label="移动端主导航">
+    <!-- Mobile 4-tab bottom navigation bar -->
+    <nav class="yj-mobile-tabbar" data-mobile-tabbar aria-label="${esc(t('shell.mobileTabsAria'))}">
       <button type="button" class="yj-mob-tab" data-mobile-tab="opencode">
         ${svg('opencode')}
-        <span class="yj-mob-tab-label">会话</span>
+        <span class="yj-mob-tab-label">${esc(t('tab.opencode'))}</span>
       </button>
       <button type="button" class="yj-mob-tab" data-mobile-tab="promptcut">
         ${svg('promptcut')}
-        <span class="yj-mob-tab-label">剪辑</span>
+        <span class="yj-mob-tab-label">${esc(t('tab.promptcut'))}</span>
       </button>
       <button type="button" class="yj-mob-tab" data-mobile-tab="canvas">
         ${svg('canvas')}
-        <span class="yj-mob-tab-label">画布</span>
+        <span class="yj-mob-tab-label">${esc(t('tab.canvas'))}</span>
       </button>
       <button type="button" class="yj-mob-tab" data-mobile-tab="files">
         ${svg('folder')}
-        <span class="yj-mob-tab-label">文件</span>
+        <span class="yj-mob-tab-label">${esc(t('tab.files'))}</span>
         <span class="yj-files-badge" data-files-badge-mobile></span>
       </button>
     </nav>
@@ -505,7 +565,7 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
           ? s.messages.length
           : null
     const parts = []
-    if (count != null) parts.push(`${count} 条消息`)
+    if (count != null) parts.push(t('shell.messageCount', { n: count }))
     if (s.updated) parts.push(s.updated)
     return parts.join(' · ')
   }
@@ -526,26 +586,17 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
   }
 
   function buildPromptCutSrc(scheme) {
-    const mobile = isMobile()
-    const pageParams = new URLSearchParams(location.search)
-    const url = new URL(promptcutBase, location.href)
-    if (!url.pathname.endsWith('/')) url.pathname += '/'
-    const params = new URLSearchParams()
-    params.set('editor', '')
-    if (mobile) params.set('layout', 'mobile')
-    params.set('embed', 'yj-studio')
-    if (!mobile) params.set('rail', 'right')
-    params.set('chrome', 'host')
-    params.set('skin', 'studio')
-    params.set('leftInset', String(currentLeftInset()))
-    params.set('rightInset', String(currentRightInset()))
-    if (scheme) params.set('theme', scheme)
-    for (const key of ['draft', 'join']) {
-      const val = pageParams.get(key)
-      if (val) params.set(key, val)
-    }
-    const qs = params.toString().replace(/(^|&)editor=(&|$)/, '$1editor$2')
-    return `${url.origin}${url.pathname}?${qs}`
+    const locale = getLocale() || DEFAULT_LOCALE
+    syncPromptCutLocale(locale)
+    return buildPromptCutUrl(promptcutBase, {
+      baseHref: location.href,
+      search: location.search,
+      mobile: isMobile(),
+      leftInset: currentLeftInset(),
+      rightInset: currentRightInset(),
+      theme: scheme,
+      locale,
+    })
   }
 
   function postToPromptCut(payload, { queueIfNotReady = false } = {}) {
@@ -589,7 +640,7 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
     for (const btn of themeBtns) {
       const icEl = btn.querySelector('[data-theme-icon]')
       if (icEl) icEl.innerHTML = ic
-      btn.title = scheme === 'dark' ? '切换到浅色主题' : '切换到深色主题'
+      btn.title = scheme === 'dark' ? t('shell.switchToLight') : t('shell.switchToDark')
     }
     postThemeToPromptCut(scheme)
   }
@@ -605,40 +656,45 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
     }
     if (liveSessionsEnabled) {
       if (liveSessionsError) {
-        ocBarTitle.textContent = 'OpenCode 未连接'
+        ocBarTitle.textContent = t('oc.notConnected')
         ocBarMeta.textContent = ''
       } else if (liveSessionsLoading) {
-        ocBarTitle.textContent = '正在加载会话…'
+        ocBarTitle.textContent = t('oc.loadingSessions')
         ocBarMeta.textContent = ''
       } else {
-        ocBarTitle.textContent = '暂无会话'
+        ocBarTitle.textContent = t('oc.noSessions')
         ocBarMeta.textContent = ''
       }
     }
   }
 
-  const TAB_LABELS = { opencode: '会话', promptcut: '剪辑', canvas: '画布', files: '文件' }
+  const TAB_LABELS = {
+    opencode: t('tab.opencode'),
+    promptcut: t('tab.promptcut'),
+    canvas: t('tab.canvas'),
+    files: t('tab.files'),
+  }
 
   function renderMobileHeader() {
     const curTab = filesOpen ? 'files' : activeTool
     const mode = filesOpen ? 'list' : mobileViewState[activeTool] || 'list'
     shellEl.dataset.mobileMode = mode
-    if (mobListTabname) mobListTabname.textContent = `· ${TAB_LABELS[curTab] || '会话'}`
+    if (mobListTabname) mobListTabname.textContent = t('shell.mobileListTabPrefix', { tab: TAB_LABELS[curTab] || t('tab.opencode') })
     if (mobOnlineCount) mobOnlineCount.textContent = String(presenceSummary.total || 1)
 
     let title = ''
-    if (activeTool === 'promptcut') title = pcState.projectName || (isLiveMode ? '剪辑' : '产品介绍')
+    if (activeTool === 'promptcut') title = pcState.projectName || (isLiveMode ? t('pc.title') : t('pc.seed.product'))
     else if (activeTool === 'canvas') title = (canvases.find((x) => x.id === activeCanvasId) || canvases[0]).name
     else {
       const list = activeSessions()
-      title = (list.find((x) => x.id === currentSessionId()) || list[0])?.title || '会话'
+      title = (list.find((x) => x.id === currentSessionId()) || list[0])?.title || t('tab.opencode')
     }
     if (mobDetailTitle) mobDetailTitle.textContent = title
 
-    const totalTxt = `${presenceSummary.total || 1}人在线`
+    const totalTxt = t('shell.onlineCount', { n: presenceSummary.total || 1 })
     const hereTxt =
       activeTool === 'opencode' && presenceSummary.hereNames?.length
-        ? ` · ${presenceSummary.hereNames.slice(0, 2).join('、')}也在看`
+        ? ` · ${t('shell.alsoViewing', { names: joinList(presenceSummary.hereNames.slice(0, 2)) })}`
         : ''
     if (mobDetailSub) mobDetailSub.textContent = `${totalTxt}${hereTxt}`
   }
@@ -655,10 +711,10 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
                 <span class="yj-mob-row-ic">${svg('promptcut')}</span>
                 <span class="yj-mob-row-body">
                   <span class="yj-mob-row-title">${esc(d.name)}</span>
-                  <span class="yj-mob-row-sub">PromptCut 视觉剪辑</span>
+                  <span class="yj-mob-row-sub">${esc(t('shell.promptCutEditSub'))}</span>
                 </span>
                 <span class="yj-mob-row-right">
-                  ${d.clipCount ? `<span class="yj-mob-row-pill">${d.clipCount} 片段</span>` : ''}
+                  ${d.clipCount ? `<span class="yj-mob-row-pill">${esc(t('shell.clipCount', { n: d.clipCount }))}</span>` : ''}
                   ${svg('chevRight', 'yj-rail-ic yj-mob-chev')}
                 </span>
               </button>`
@@ -666,15 +722,15 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
             .join('')
         : isLiveMode
           ? pcState.draftsError
-            ? `<div class="yj-mob-empty" data-pc-drafts-empty="error"><span>PromptCut 未连接</span><button type="button" class="yj-mob-retry-btn" data-pc-drafts-reload>重试</button></div>`
+            ? `<div class="yj-mob-empty" data-pc-drafts-empty="error"><span>${esc(t('pc.notConnected'))}</span><button type="button" class="yj-mob-retry-btn" data-pc-drafts-reload>${esc(t('common.retry'))}</button></div>`
             : pcState.draftsLoading
-              ? `<div class="yj-mob-empty" data-pc-drafts-empty="loading"><span>正在加载剪辑…</span></div>`
-              : `<div class="yj-mob-empty" data-pc-drafts-empty="empty"><span>暂无剪辑</span><button type="button" class="yj-mob-retry-btn" data-create-draft>+ 新建</button></div>`
+              ? `<div class="yj-mob-empty" data-pc-drafts-empty="loading"><span>${esc(t('pc.loading'))}</span></div>`
+              : `<div class="yj-mob-empty" data-pc-drafts-empty="empty"><span>${esc(t('pc.empty'))}</span><button type="button" class="yj-mob-retry-btn" data-create-draft>+ ${esc(t('common.new'))}</button></div>`
           : ''
       mobileListView.innerHTML = `
         <div class="yj-mob-list-head">
-          <span class="yj-mob-list-heading">剪辑项目</span>
-          <button type="button" class="yj-mob-list-create" data-create-draft>${svg('plus')}<span>新建剪辑</span></button>
+          <span class="yj-mob-list-heading">${esc(t('shell.mobileListHeadingEdits'))}</span>
+          <button type="button" class="yj-mob-list-create" data-create-draft>${svg('plus')}<span>${esc(t('shell.newEdit'))}</span></button>
         </div>
         <div class="yj-mob-card-list">
           ${rowsHtml}
@@ -682,8 +738,8 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
     } else if (activeTool === 'canvas') {
       mobileListView.innerHTML = `
         <div class="yj-mob-list-head">
-          <span class="yj-mob-list-heading">视觉画布</span>
-          <button type="button" class="yj-mob-list-create" data-create-canvas>${svg('plus')}<span>新建画布</span></button>
+          <span class="yj-mob-list-heading">${esc(t('shell.mobileListHeadingCanvases'))}</span>
+          <button type="button" class="yj-mob-list-create" data-create-canvas>${svg('plus')}<span>${esc(t('shell.newCanvas'))}</span></button>
         </div>
         <div class="yj-mob-card-list">
           ${canvases
@@ -713,7 +769,7 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
                     .map((p) => `<span class="yj-mob-av" style="${colorStyle(p.colorIdx)}" title="${esc(p.name)}">${esc(initialOf(p.name))}</span>`)
                     .join('')}</span>`
                 : ''
-              const sub = formatSessionMeta(s) || 'OpenCode 会话'
+              const sub = formatSessionMeta(s) || t('shell.openCodeSessionSub')
               const inner = `
                 <span class="yj-mob-row-ic">${svg('opencode')}</span>
                 <span class="yj-mob-row-body">
@@ -730,15 +786,15 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
               return `<a class="yj-mob-row${s.id === sid ? ' is-active' : ''}" href="#/session/${esc(s.id)}" data-oc-session-item="${esc(s.id)}">${inner}</a>`
             })
             .join('')
-        : `<div class="yj-mob-empty"><span>${esc(liveSessionsError ? 'OpenCode 服务未连接' : liveSessionsLoading ? '正在加载会话…' : '暂无会话')}</span>${
+        : `<div class="yj-mob-empty"><span>${esc(liveSessionsError ? t('oc.serviceOffline') : liveSessionsLoading ? t('oc.loadingSessions') : t('oc.noSessions'))}</span>${
             liveSessionsError && openCodeHandlers.onReload
-              ? '<button type="button" class="yj-mob-retry-btn" data-oc-reload>重试</button>'
+              ? `<button type="button" class="yj-mob-retry-btn" data-oc-reload>${esc(t('common.retry'))}</button>`
               : ''
           }</div>`
       mobileListView.innerHTML = `
         <div class="yj-mob-list-head">
-          <span class="yj-mob-list-heading">AI 会话</span>
-          <button type="button" class="yj-mob-list-create" data-new-session>${svg('plus')}<span>新建会话</span></button>
+          <span class="yj-mob-list-heading">${esc(t('shell.mobileListHeadingSessions'))}</span>
+          <button type="button" class="yj-mob-list-create" data-new-session>${svg('plus')}<span>${esc(t('shell.newSession'))}</span></button>
         </div>
         <div class="yj-mob-card-list">
           ${rowsHtml}
@@ -773,7 +829,7 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
     document.documentElement.style.setProperty('--shell-left-w', `${leftInset + 8}px`)
     document.documentElement.style.setProperty('--shell-right-w', `${rightInset + 8}px`)
     navIconEl.innerHTML = svg(navMode === 'flat' ? 'collapse' : 'expand')
-    navCycleBtn.title = navMode === 'flat' ? '收起为紧凑图标栏' : '展开平铺侧边栏'
+    navCycleBtn.title = navMode === 'flat' ? t('shell.collapseToRail') : t('shell.expandFlatSidebar')
     syncMobileTabs()
     maybeEnsureOpenCodeMounted()
     postInsetsToPromptCut()
@@ -812,18 +868,18 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
       el.setAttribute('style', colorStyle(p.colorIdx))
       el.textContent = txt
     }
-    filesToggleBtn.title = `文件面板 · ${inFiles.map((x) => x.name).join('、')} 正在查看`
+    filesToggleBtn.title = t('shell.filesPanelViewing', { names: joinList(inFiles.map((x) => x.name)) })
   }
 
   function renderDraftItemsHtml() {
     if (isLiveMode && !pcState.drafts.length) {
       if (pcState.draftsError) {
-        return `<div class="yj-sb-empty" data-pc-drafts-empty="error"><span>PromptCut 未连接</span><button type="button" class="yj-sb-retry-btn" data-pc-drafts-reload>重试</button></div>`
+        return `<div class="yj-sb-empty" data-pc-drafts-empty="error"><span>${esc(t('pc.notConnected'))}</span><button type="button" class="yj-sb-retry-btn" data-pc-drafts-reload>${esc(t('common.retry'))}</button></div>`
       }
       if (pcState.draftsLoading) {
-        return `<div class="yj-sb-empty" data-pc-drafts-empty="loading"><span>正在加载剪辑…</span></div>`
+        return `<div class="yj-sb-empty" data-pc-drafts-empty="loading"><span>${esc(t('pc.loading'))}</span></div>`
       }
-      return `<div class="yj-sb-empty" data-pc-drafts-empty="empty"><span>暂无剪辑</span><button type="button" class="yj-sb-retry-btn" data-create-draft>+ 新建</button></div>`
+      return `<div class="yj-sb-empty" data-pc-drafts-empty="empty"><span>${esc(t('pc.empty'))}</span><button type="button" class="yj-sb-retry-btn" data-create-draft>+ ${esc(t('common.new'))}</button></div>`
     }
     return pcState.drafts
       .map((d) => {
@@ -855,10 +911,10 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
     const sid = currentSessionId()
     const isOc = activeTool === 'opencode'
     if (liveSessionsEnabled && !list.length) {
-      const msg = liveSessionsError ? 'OpenCode 未连接' : liveSessionsLoading ? '正在加载会话…' : '暂无会话'
+      const msg = liveSessionsError ? t('oc.notConnected') : liveSessionsLoading ? t('oc.loadingSessions') : t('oc.noSessions')
       const retry =
         liveSessionsError && openCodeHandlers.onReload
-          ? '<button type="button" class="yj-sb-retry-btn" data-oc-reload>重试</button>'
+          ? `<button type="button" class="yj-sb-retry-btn" data-oc-reload>${esc(t('common.retry'))}</button>`
           : ''
       return `<div class="yj-sb-empty" data-oc-empty><span>${esc(msg)}</span>${retry}</div>`
     }
@@ -897,25 +953,29 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
   function renderDrawerContent() {
     if (!drawerCat) return
     if (drawerCat === 'promptcut') {
-      drawerTitleEl.textContent = '剪辑 · PromptCut'
+      drawerTitleEl.textContent = t('shell.drawerTitleEdits')
       drawerListEl.innerHTML = renderDraftItemsHtml()
-      drawerFootEl.innerHTML = `<button type="button" class="yj-drawer-create" data-create-draft>${svg('plus', 'oc-i')}<span>新建剪辑</span></button>`
+      drawerFootEl.innerHTML = `<button type="button" class="yj-drawer-create" data-create-draft>${svg('plus', 'oc-i')}<span>${esc(t('shell.newEdit'))}</span></button>`
     } else if (drawerCat === 'canvas') {
-      drawerTitleEl.textContent = '画布 · Canvas'
+      drawerTitleEl.textContent = t('shell.drawerTitleCanvases')
       drawerListEl.innerHTML = renderCanvasItemsHtml()
-      drawerFootEl.innerHTML = `<button type="button" class="yj-drawer-create" data-create-canvas>${svg('plus', 'oc-i')}<span>新建画布</span></button>`
+      drawerFootEl.innerHTML = `<button type="button" class="yj-drawer-create" data-create-canvas>${svg('plus', 'oc-i')}<span>${esc(t('shell.newCanvas'))}</span></button>`
     } else {
       const label = liveSessionsEnabled ? liveProjectLabel || 'OpenCode' : project.name
-      drawerTitleEl.textContent = `会话 · ${label}`
+      drawerTitleEl.textContent = t('shell.drawerTitleSessions', { label })
       drawerListEl.innerHTML = renderSessionItemsHtml()
-      drawerFootEl.innerHTML = `<button type="button" class="yj-drawer-create" data-new-session>${svg('plus', 'oc-i')}<span>新建会话</span></button>`
+      drawerFootEl.innerHTML = `<button type="button" class="yj-drawer-create" data-new-session>${svg('plus', 'oc-i')}<span>${esc(t('shell.newSession'))}</span></button>`
     }
   }
 
   function renderCanvasView() {
     const c = canvases.find((x) => x.id === activeCanvasId) || canvases[0]
     canvasBarTitle.textContent = c.name
-    const refDraft = c.refDraftName ? pcState.drafts.find((d) => d.name === c.refDraftName) : null
+    const refDraft = c.refDraftId
+      ? pcState.drafts.find((d) => d.id === c.refDraftId)
+      : c.refDraftName
+        ? pcState.drafts.find((d) => d.name === c.refDraftName)
+        : null
     canvasBody.innerHTML = `
       <div class="yj-canvas-card">
         <div class="yj-canvas-head">
@@ -930,33 +990,31 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
             ? `<div class="yj-canvas-ref-pill"><span class="yj-canvas-ref-dot"></span><span>${esc(c.refNote)}</span></div>`
             : ''
         }
-        <p class="yj-canvas-desc">
-          同一工作区壳内统一承载多个 <strong>剪辑项目</strong>、<strong>视觉画布</strong> 与 <strong>AI 会话</strong>，画布产出的主视觉与架构图素材可直接被剪辑时间线引用，右侧共享协作层（文件面板、聊天板、在线状态）全程常驻；下一步将接入 <strong>VibeFrontend</strong> 实时画布引擎。
-        </p>
+        <p class="yj-canvas-desc">${t('canvas.desc')}</p>
         <div class="yj-canvas-map">
           <div class="yj-canvas-node">
             <span class="yj-canvas-node-k">OpenCode</span>
-            <span class="yj-canvas-node-v">多会话 AI 编排与 MCP 操控</span>
-            <span class="yj-canvas-node-st is-live">● ${activeSessions().length} 个会话</span>
+            <span class="yj-canvas-node-v">${esc(t('canvas.nodeOcSub'))}</span>
+            <span class="yj-canvas-node-st is-live">${esc(t('canvas.nodeOcCount', { n: activeSessions().length }))}</span>
           </div>
           <div class="yj-canvas-node">
             <span class="yj-canvas-node-k">PromptCut</span>
-            <span class="yj-canvas-node-v">多草稿时间线与视觉剪辑</span>
-            <span class="yj-canvas-node-st is-live">● ${pcState.drafts.length} 个剪辑</span>
+            <span class="yj-canvas-node-v">${esc(t('canvas.nodePcSub'))}</span>
+            <span class="yj-canvas-node-st is-live">${esc(t('canvas.nodePcCount', { n: pcState.drafts.length }))}</span>
           </div>
           <div class="yj-canvas-node is-next">
             <span class="yj-canvas-node-k">Canvas</span>
-            <span class="yj-canvas-node-v">VibeFrontend 视觉画布</span>
-            <span class="yj-canvas-node-st">○ ${canvases.length} 个画布</span>
+            <span class="yj-canvas-node-v">${esc(t('canvas.nodeCvSub'))}</span>
+            <span class="yj-canvas-node-st">${esc(t('canvas.nodeCvCount', { n: canvases.length }))}</span>
           </div>
         </div>
         <div class="yj-canvas-actions">
           ${
             refDraft
-              ? `<button type="button" class="yj-canvas-cta is-primary" data-open-draft="${esc(refDraft.id)}" data-draft-name="${esc(refDraft.name)}">打开关联剪辑「${esc(refDraft.name)}」</button>`
-              : `<button type="button" class="yj-canvas-cta is-primary" data-jump="promptcut">前往 PromptCut 剪辑</button>`
+              ? `<button type="button" class="yj-canvas-cta is-primary" data-open-draft="${esc(refDraft.id)}" data-draft-name="${esc(refDraft.name)}">${esc(t('canvas.openLinkedEdit', { name: refDraft.name }))}</button>`
+              : `<button type="button" class="yj-canvas-cta is-primary" data-jump="promptcut">${esc(t('canvas.goToPromptCut'))}</button>`
           }
-          <button type="button" class="yj-canvas-cta" data-jump="opencode">返回 OpenCode 会话</button>
+          <button type="button" class="yj-canvas-cta" data-jump="opencode">${esc(t('canvas.backToOpenCode'))}</button>
         </div>
       </div>`
   }
@@ -976,7 +1034,7 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
   }
 
   function renderPromptCutChrome() {
-    pcProjectName.textContent = pcState.projectName || (isLiveMode ? '剪辑' : 'Untitled')
+    pcProjectName.textContent = pcState.projectName || (isLiveMode ? t('pc.title') : t('common.untitled'))
     pcDirty.classList.toggle('is-dirty', !!pcState.dirty)
     pcUndoBtn.disabled = !pcState.canUndo
     pcRedoBtn.disabled = !pcState.canRedo
@@ -1028,7 +1086,7 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
     pcLoading.classList.add('is-hidden')
     pcStatus.classList.remove('is-ready')
     pcStatus.classList.add('is-offline')
-    pcStatusText.textContent = '未连接'
+    pcStatusText.textContent = t('pc.offline')
   }
 
   function schedulePromptCutTimeout(seq) {
@@ -1061,7 +1119,7 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
     } catch (err) {
       if (seq !== draftsFetchSeq || err?.name === 'AbortError') return
       pcState.draftsLoading = false
-      pcState.draftsError = err?.message || 'PromptCut 未连接'
+      pcState.draftsError = err?.message || t('pc.notConnected')
     }
     renderSidebarLists()
     renderPromptCutChrome()
@@ -1077,7 +1135,7 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
     pcLoadedMobile = isMobile()
     pcLoading.classList.remove('is-hidden')
     pcStatus.classList.remove('is-ready', 'is-offline')
-    pcStatusText.textContent = '连接中'
+    pcStatusText.textContent = t('pc.connecting')
     schedulePromptCutTimeout(seq)
     pcFrame.src = buildPromptCutSrc(currentScheme())
   }
@@ -1089,7 +1147,7 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
     pcLoading.classList.add('is-hidden')
     pcStatus.classList.remove('is-offline')
     pcStatus.classList.add('is-ready')
-    pcStatusText.textContent = '已连接'
+    pcStatusText.textContent = t('pc.connected')
     postThemeToPromptCut(currentScheme())
     postInsetsToPromptCut()
     if (filesOpen) postToPromptCut({ type: 'promptcut:setSection', section: null })
@@ -1136,7 +1194,7 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
       renderPromptCutChrome()
       renderCanvasView()
     } else if (d.type === 'promptcut:quoteClip') {
-      const label = d.label || d.clipId || '片段'
+      const label = d.label || d.clipId || t('shell.clipFallback')
       mobileViewState.opencode = 'detail'
       setTool('opencode')
       if (overlayCtx?.adapter?.referenceFile) {
@@ -1222,8 +1280,8 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
 
   function createNewDraft() {
     const existing = new Set(pcState.drafts.map((d) => d.name))
-    let name = `未命名剪辑 ${untitledDraftSeq++}`
-    while (existing.has(name)) name = `未命名剪辑 ${untitledDraftSeq++}`
+    let name = t('shell.untitledEdit', { n: untitledDraftSeq++ })
+    while (existing.has(name)) name = t('shell.untitledEdit', { n: untitledDraftSeq++ })
     mobileViewState.promptcut = 'detail'
     setTool('promptcut')
     postToPromptCut({ type: 'promptcut:createDraft', name }, { queueIfNotReady: true })
@@ -1231,13 +1289,14 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
 
   function createNewCanvas() {
     const existing = new Set(canvases.map((c) => c.name))
-    let name = `未命名画布 ${untitledCanvasSeq++}`
-    while (existing.has(name)) name = `未命名画布 ${untitledCanvasSeq++}`
+    let name = t('shell.untitledCanvas', { n: untitledCanvasSeq++ })
+    while (existing.has(name)) name = t('shell.untitledCanvas', { n: untitledCanvasSeq++ })
     const item = {
       id: `canvas-${Date.now()}-${untitledCanvasSeq}`,
       name,
-      subtitle: 'VibeFrontend 视觉画布 · 新建空白画布',
-      refNote: '可导出素材供任意 PromptCut 剪辑项目引用',
+      subtitle: t('canvas.newCanvasSub'),
+      refNote: t('canvas.newCanvasRefNote'),
+      refDraftId: null,
       refDraftName: null,
     }
     canvases.push(item)
@@ -1430,6 +1489,11 @@ export function mountShell(root, { config = null, initialTool = 'opencode', init
 
   for (const btn of themeBtns) {
     btn.addEventListener('click', () => onToggleTheme?.())
+  }
+  for (const sel of root.querySelectorAll('[data-shell-lang]')) {
+    sel.addEventListener('change', (e) => {
+      switchLocale(e.target.value)
+    })
   }
   pcReload.addEventListener('click', () => ensurePromptCutLoaded(true))
   pcOpen.addEventListener('click', () => window.open(buildPromptCutSrc(currentScheme()), '_blank', 'noopener'))

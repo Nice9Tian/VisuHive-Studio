@@ -2,6 +2,7 @@
 // 同时支持演示用 fakefs（mock 模式）和真实 desktop-files HTTP API（remote 模式）。
 // 谁也在看哪个文件夹由「在场」模块填进这里留的 data-slot（关掉在场就什么都不显示）。
 import css from './files.css?inline'
+import { getIntlLocale, t } from '../../i18n/index.js'
 import { createDisposer } from '../core/dispose.js'
 import { icon } from '../ui/icons.js'
 import { h, fill, raw } from '../ui/dom.js'
@@ -11,9 +12,9 @@ import { createRemoteFs, toDisplayPath, formatBytes } from './remote-fs.js'
 const TRASH = '#trash'
 
 const SORT_MODES = [
-  { key: 'name', label: '名称' },
-  { key: 'size', label: '大小' },
-  { key: 'time', label: '时间' },
+  { key: 'name', label: t('fs.sort.name') },
+  { key: 'size', label: t('fs.sort.size') },
+  { key: 'time', label: t('fs.sort.time') },
 ]
 
 function resolveRemoteOptions(ctx) {
@@ -55,17 +56,24 @@ function normalizeClipboardPath(info) {
   }
 }
 
-// 相对时间排序权重（越大越新，用于 mock 模式字符串时间）
+// Relative time sort weight (larger = newer, used for mock string timestamps)
 function timeRank(s = '') {
-  if (s === '刚刚') return 9_000_000
-  const mToday = /^今天\s+(\d+):(\d+)/.exec(s)
+  const txt = String(s || '').trim()
+  const lower = txt.toLowerCase()
+  if (txt === '刚刚' || txt === 'たった今' || lower === 'just now') return 9_000_000
+  const mToday = /^(?:今天|今日|Today)\s+(\d+):(\d+)/i.exec(txt)
   if (mToday) return 8_000_000 + Number(mToday[1]) * 60 + Number(mToday[2])
-  const mYest = /^昨天\s+(\d+):(\d+)/.exec(s)
+  const mYest = /^(?:昨天|昨日|Yesterday)\s+(\d+):(\d+)/i.exec(txt)
   if (mYest) return 7_000_000 + Number(mYest[1]) * 60 + Number(mYest[2])
-  const mDays = /^(\d+)天前/.exec(s)
+  const mDays = /^(\d+)\s*(?:天前|日前|d ago|days? ago)/i.exec(txt)
   if (mDays) return 6_000_000 - Number(mDays[1]) * 1440
-  const mDate = /^(\d+)月(\d+)日/.exec(s)
+  const mDate = /^(\d+)月(\d+)日/.exec(txt)
   if (mDate) return Number(mDate[1]) * 100 + Number(mDate[2])
+  const parsed = Date.parse(`${txt} ${new Date().getFullYear()}`)
+  if (!Number.isNaN(parsed)) {
+    const dt = new Date(parsed)
+    return (dt.getMonth() + 1) * 100 + dt.getDate()
+  }
   return 0
 }
 
@@ -160,8 +168,8 @@ export function mountFiles(ctx) {
   const ic = (name, cls) => raw(icon(name, cls))
 
   let projectPath = isRemote ? (remoteOpts.projectPath ? toDisplayPath(remoteOpts.projectPath) : HOME) : PROJECT
-  let clipboardPath = isRemote ? null : `${HOME}/剪贴板`
-  const desktopPath = isRemote ? null : `${HOME}/桌面`
+  let clipboardPath = isRemote ? null : `${HOME}/${t('fs.dir.clipboard')}`
+  const desktopPath = isRemote ? null : `${HOME}/${t('fs.dir.desktop')}`
 
   let cwd = projectPath
   let hist = [projectPath]
@@ -191,7 +199,7 @@ export function mountFiles(ctx) {
 
   const win = ctx.windows.create({
     key: 'files',
-    title: '文件',
+    title: t('fs.title'),
     iconName: 'folder',
     order: 0,
     dockWeight: 1.4,
@@ -212,9 +220,9 @@ export function mountFiles(ctx) {
   if (!hasShellSlot) {
     entry = h(
       'button',
-      { class: 'yj-top-btn yj-fm-entry', type: 'button', 'data-yj-entry': 'files', 'data-tip': '文件面板' },
+      { class: 'yj-top-btn yj-fm-entry', type: 'button', 'data-yj-entry': 'files', 'data-tip': t('shell.filesPanel') },
       ic('folder'),
-      h('span', { class: 'yj-top-label' }, '文件'),
+      h('span', { class: 'yj-top-label' }, t('fs.title')),
       h('span', { class: 'yj-fm-entry-slot', 'data-slot': 'presence:files-entry' }),
     )
     const topItem = ctx.topbar.register({ key: 'files', order: 10, el: entry })
@@ -307,7 +315,7 @@ export function mountFiles(ctx) {
           if (diff !== 0) return diff
         }
       }
-      return a.name.localeCompare(b.name, 'zh')
+      return a.name.localeCompare(b.name, getIntlLocale())
     })
   }
 
@@ -366,7 +374,7 @@ export function mountFiles(ctx) {
     } catch (err) {
       if (err?.name === 'AbortError' || seq !== reqSeq || !root.isConnected) return
       loading = false
-      errorMsg = err?.message || '加载文件列表失败'
+      errorMsg = err?.message || t('fs.loadFailed')
       render()
     }
   }
@@ -397,8 +405,8 @@ export function mountFiles(ctx) {
   function crumbs() {
     if (cwd === TRASH) {
       return [
-        h('button', { class: 'yj-fm-crumb', type: 'button', dataset: { cd: projectPath } }, ic('chevronRight', 'yj-flip'), '返回'),
-        h('span', { class: 'yj-fm-crumb is-cur' }, '回收站'),
+        h('button', { class: 'yj-fm-crumb', type: 'button', dataset: { cd: projectPath } }, ic('chevronRight', 'yj-flip'), t('common.back')),
+        h('span', { class: 'yj-fm-crumb is-cur' }, t('fs.trash')),
       ]
     }
     const parts = rel(cwd).split('/').filter(Boolean)
@@ -406,7 +414,7 @@ export function mountFiles(ctx) {
     const out = [
       h(
         'button',
-        { class: `yj-fm-crumb${parts.length ? '' : ' is-cur'}`, type: 'button', dataset: { cd: HOME }, 'data-tip': '主目录' },
+        { class: `yj-fm-crumb${parts.length ? '' : ' is-cur'}`, type: 'button', dataset: { cd: HOME }, 'data-tip': t('fs.home') },
         ic('home'),
       ),
     ]
@@ -441,7 +449,7 @@ export function mountFiles(ctx) {
                   class: `yj-fm-tree-twisty${isExp ? ' is-open' : ''}`,
                   type: 'button',
                   'data-toggle-tree': p,
-                  'aria-label': isExp ? '收起' : '展开',
+                  'aria-label': isExp ? t('fs.collapse') : t('fs.expand'),
                 },
                 ic('chevronRight'),
               )
@@ -465,18 +473,18 @@ export function mountFiles(ctx) {
   function renderSidebar() {
     const quick = []
     if (!isRemote || projectPath !== HOME) {
-      quick.push({ label: '当前项目', path: projectPath, iconName: 'folder', accent: true })
+      quick.push({ label: t('fs.currentProject'), path: projectPath, iconName: 'folder', accent: true })
     }
-    quick.push({ label: '主目录', path: HOME, iconName: 'home', accent: isRemote && projectPath === HOME })
+    quick.push({ label: t('fs.home'), path: HOME, iconName: 'home', accent: isRemote && projectPath === HOME })
     if (clipboardPath) {
-      quick.push({ label: '剪贴板', path: clipboardPath, iconName: 'clipboard' })
+      quick.push({ label: t('fs.dir.clipboard'), path: clipboardPath, iconName: 'clipboard' })
     }
     if (desktopPath) {
-      quick.push({ label: '桌面', path: desktopPath, iconName: 'desktop' })
+      quick.push({ label: t('fs.dir.desktop'), path: desktopPath, iconName: 'desktop' })
     }
 
     const trashCount = getTrash().length
-    const treeRootLabel = projectPath === HOME ? '主目录' : projectPath.split('/').pop() || '~'
+    const treeRootLabel = projectPath === HOME ? t('fs.home') : projectPath.split('/').pop() || '~'
 
     return h(
       'aside',
@@ -484,7 +492,7 @@ export function mountFiles(ctx) {
       h(
         'div',
         { class: 'yj-fm-side-sec is-quick' },
-        h('div', { class: 'yj-fm-side-title' }, '快速访问'),
+        h('div', { class: 'yj-fm-side-title' }, t('fs.quickAccess')),
         quick.map((q) =>
           h(
             'button',
@@ -497,7 +505,7 @@ export function mountFiles(ctx) {
       h(
         'div',
         { class: 'yj-fm-side-sec is-tree' },
-        h('div', { class: 'yj-fm-side-title' }, '目录树'),
+        h('div', { class: 'yj-fm-side-title' }, t('fs.directoryTree')),
         h(
           'div',
           { class: 'yj-fm-tree' },
@@ -531,7 +539,7 @@ export function mountFiles(ctx) {
           'button',
           { class: `yj-fm-nav-item is-trash${cwd === TRASH ? ' is-on' : ''}`, type: 'button', 'data-cmd': 'trash' },
           ic('trash'),
-          h('span', { class: 'yj-fm-nav-label' }, '回收站'),
+          h('span', { class: 'yj-fm-nav-label' }, t('fs.trash')),
           h('span', { class: 'yj-fm-count' }, trashCount),
         ),
       ),
@@ -551,35 +559,35 @@ export function mountFiles(ctx) {
       'div',
       { class: 'yj-fm-banner', role: 'alert' },
       h('span', { class: 'yj-fm-banner-msg' }, errorMsg),
-      h('button', { class: 'yj-btn is-quiet', type: 'button', 'data-cmd': 'retry' }, '重试'),
-      h('button', { class: 'yj-btn yj-ibtn', type: 'button', 'data-cmd': 'dismiss-error', 'aria-label': '关闭错误提示' }, ic('close')),
+      h('button', { class: 'yj-btn is-quiet', type: 'button', 'data-cmd': 'retry' }, t('common.retry')),
+      h('button', { class: 'yj-btn yj-ibtn', type: 'button', 'data-cmd': 'dismiss-error', 'aria-label': t('fs.dismissError') }, ic('close')),
     )
   }
 
   function renderGrid() {
     if (loading && ((cwd === TRASH && !getTrash().length) || (cwd !== TRASH && !dirCache.has(cwd)))) {
-      return h('div', { class: 'yj-fm-loading' }, ic('refresh'), h('span', null, '正在加载…'))
+      return h('div', { class: 'yj-fm-loading' }, ic('refresh'), h('span', null, t('fs.loadingFiles')))
     }
 
     if (cwd === TRASH) {
-      const t = getTrash()
-      if (!t.length) return h('div', { class: 'yj-fm-empty' }, '回收站是空的')
+      const tList = getTrash()
+      if (!tList.length) return h('div', { class: 'yj-fm-empty' }, t('fs.trashEmpty'))
       return h(
         'div',
         { class: 'yj-fm-grid' },
-        t.map((e, i) => {
+        tList.map((e, i) => {
           const token = isRemote ? e.id : String(i)
           return h(
             'div',
             { class: `yj-fm-card is-trash-item${e.dir ? ' is-dir' : ''}` },
             h('div', { class: 'yj-fm-card-ic' }, e.dir ? folderSvg(44) : fileSvg(e.name, 44)),
             h('span', { class: 'yj-fm-card-name' }, e.name),
-            h('span', { class: 'yj-fm-card-meta' }, `来自 ${rel(e.from) || '~'}`),
+            h('span', { class: 'yj-fm-card-meta' }, t('fs.fromPath', { path: rel(e.from) || '~' })),
             h(
               'div',
               { class: 'yj-fm-trash-acts' },
-              h('button', { class: 'yj-btn is-quiet', type: 'button', 'data-restore': token }, ic('restore'), '还原'),
-              h('button', { class: 'yj-btn yj-ibtn', type: 'button', 'data-purge': token, 'data-tip': '彻底删除' }, ic('trash')),
+              h('button', { class: 'yj-btn is-quiet', type: 'button', 'data-restore': token }, ic('restore'), t('common.restore')),
+              h('button', { class: 'yj-btn yj-ibtn', type: 'button', 'data-purge': token, 'data-tip': t('fs.purge') }, ic('trash')),
             ),
           )
         }),
@@ -588,7 +596,7 @@ export function mountFiles(ctx) {
 
     const list = sortedList(cwd)
     const up = uploads.filter((u) => u.dir === cwd)
-    if (!list.length && !up.length) return h('div', { class: 'yj-fm-empty' }, '这个文件夹是空的')
+    if (!list.length && !up.length) return h('div', { class: 'yj-fm-empty' }, t('fs.folderEmpty'))
 
     return h(
       'div',
@@ -600,9 +608,9 @@ export function mountFiles(ctx) {
           h('div', { class: 'yj-fm-card-ic' }, fileSvg(u.name, 44)),
           h('span', { class: 'yj-fm-card-name' }, u.name),
           h('span', { class: 'yj-fm-progress' }, h('i', { style: `width:${Math.round(u.p * 100)}%` })),
-          h('span', { class: 'yj-fm-card-meta yj-fm-up-pct' }, `上传中 ${Math.round(u.p * 100)}%`),
+          h('span', { class: 'yj-fm-card-meta yj-fm-up-pct' }, t('fs.uploading', { pct: Math.round(u.p * 100) })),
           u.controller
-            ? h('button', { class: 'yj-btn yj-ibtn yj-fm-up-cancel', type: 'button', 'data-cancel-upload': u.id, 'data-tip': '取消上传' }, ic('close'))
+            ? h('button', { class: 'yj-btn yj-ibtn yj-fm-up-cancel', type: 'button', 'data-cancel-upload': u.id, 'data-tip': t('fs.cancelUpload') }, ic('close'))
             : null,
         ),
       ),
@@ -618,30 +626,30 @@ export function mountFiles(ctx) {
           labelNode = h('span', { class: 'yj-fm-card-name' }, e.name)
         }
         const dirCnt = e.dir ? getDirCount(p) : null
-        const meta = e.dir ? (dirCnt != null ? `${dirCnt} 项` : '文件夹') : fmtEntrySize(e.size)
+        const meta = e.dir ? (dirCnt != null ? t('fs.itemCount', { n: dirCnt }) : t('fs.folder')) : fmtEntrySize(e.size)
         return h(
           'div',
           {
             class: `yj-fm-card${e.dir ? ' is-dir' : ''}${selected === e.name ? ' is-sel' : ''}${isProt ? ' is-protected' : ''}${e.broken ? ' is-broken' : ''}`,
             'data-name': e.name,
             'data-yj-file-path': p,
-            'data-tip': e.broken ? '失效的符号链接' : null,
+            'data-tip': e.broken ? t('fs.brokenLink') : null,
             draggable: !e.dir && !isRenaming ? 'true' : null,
           },
           h(
             'div',
             { class: 'yj-fm-card-acts' },
-            e.dir ? null : ibtn('reference', 'at', '引用到输入框'),
-            e.dir && !isRemote ? null : ibtn('download', 'download', '下载'),
-            ibtn('rename', 'rename', isProt ? '受保护项目，不可改名' : '改名', isProt),
-            ibtn('delete', 'trash', isProt ? '受保护项目，不可删除' : '删除（移到回收站）', isProt),
+            e.dir ? null : ibtn('reference', 'at', t('fs.referenceTip')),
+            e.dir && !isRemote ? null : ibtn('download', 'download', t('common.download')),
+            ibtn('rename', 'rename', isProt ? t('fs.protectedNoRename') : t('fs.renameAction'), isProt),
+            ibtn('delete', 'trash', isProt ? t('fs.protectedNoDelete') : t('fs.deleteToTrash'), isProt),
           ),
           h(
             'div',
             { class: 'yj-fm-card-ic' },
             e.dir ? folderSvg(44) : fileSvg(e.name, 44),
             e.dir ? h('span', { class: 'yj-fm-card-pr', 'data-slot': 'presence:files-row', 'data-path': p }) : null,
-            isProt ? h('span', { class: 'yj-fm-lock yj-fm-card-lock', 'data-tip': '受保护，不可改名或删除' }, ic('lock')) : null,
+            isProt ? h('span', { class: 'yj-fm-lock yj-fm-card-lock', 'data-tip': t('fs.protectedBadge') }, ic('lock')) : null,
           ),
           labelNode,
           h('span', { class: 'yj-fm-card-meta' }, meta),
@@ -651,35 +659,35 @@ export function mountFiles(ctx) {
   }
 
   function renderList() {
-    const header = h('div', { class: 'yj-fm-cols' }, h('span'), h('span', null, '名字'), h('span', null, '大小'), h('span', null, '修改时间'), h('span'))
+    const header = h('div', { class: 'yj-fm-cols' }, h('span'), h('span', null, t('fs.colName')), h('span', null, t('fs.colSize')), h('span', null, t('fs.colModified')), h('span'))
 
     if (loading && ((cwd === TRASH && !getTrash().length) || (cwd !== TRASH && !dirCache.has(cwd)))) {
-      return [header, h('div', { class: 'yj-fm-loading' }, ic('refresh'), h('span', null, '正在加载…'))]
+      return [header, h('div', { class: 'yj-fm-loading' }, ic('refresh'), h('span', null, t('fs.loadingFiles')))]
     }
 
     if (cwd === TRASH) {
-      const t = getTrash()
+      const tList = getTrash()
       return [
         header,
         h(
           'div',
           { class: 'yj-fm-list' },
-          !t.length
-            ? h('div', { class: 'yj-fm-empty' }, '回收站是空的')
-            : t.map((e, i) => {
+          !tList.length
+            ? h('div', { class: 'yj-fm-empty' }, t('fs.trashEmpty'))
+            : tList.map((e, i) => {
                 const token = isRemote ? e.id : String(i)
                 return h(
                   'div',
                   { class: 'yj-fm-row' },
                   h('span', { class: 'yj-fm-ic' }, e.dir ? folderSvg(18) : fileSvg(e.name, 18)),
-                  h('span', { class: 'yj-fm-name' }, h('span', null, e.name), h('span', { class: 'yj-fm-from' }, `来自 ${rel(e.from) || '~'}`)),
+                  h('span', { class: 'yj-fm-name' }, h('span', null, e.name), h('span', { class: 'yj-fm-from' }, t('fs.fromPath', { path: rel(e.from) || '~' }))),
                   h('span', { class: 'yj-fm-size' }, e.dir ? '—' : fmtEntrySize(e.size)),
                   h('span', { class: 'yj-fm-time' }, entryTime(e)),
                   h(
                     'span',
                     { class: 'yj-fm-acts is-on' },
-                    h('button', { class: 'yj-btn is-quiet', type: 'button', 'data-restore': token }, ic('restore'), '还原'),
-                    h('button', { class: 'yj-btn yj-ibtn', type: 'button', 'data-purge': token, 'data-tip': '彻底删除' }, ic('trash')),
+                    h('button', { class: 'yj-btn is-quiet', type: 'button', 'data-restore': token }, ic('restore'), t('common.restore')),
+                    h('button', { class: 'yj-btn yj-ibtn', type: 'button', 'data-purge': token, 'data-tip': t('fs.purge') }, ic('trash')),
                   ),
                 )
               }),
@@ -695,7 +703,7 @@ export function mountFiles(ctx) {
         'div',
         { class: 'yj-fm-list' },
         !list.length && !up.length
-          ? h('div', { class: 'yj-fm-empty' }, '这个文件夹是空的')
+          ? h('div', { class: 'yj-fm-empty' }, t('fs.folderEmpty'))
           : [
               ...up.map((u) =>
                 h(
@@ -704,12 +712,12 @@ export function mountFiles(ctx) {
                   h('span', { class: 'yj-fm-ic' }, fileSvg(u.name, 18)),
                   h('span', { class: 'yj-fm-name' }, h('span', null, u.name), h('span', { class: 'yj-fm-progress' }, h('i', { style: `width:${Math.round(u.p * 100)}%` }))),
                   h('span', { class: 'yj-fm-size' }, fmtEntrySize(u.size)),
-                  h('span', { class: 'yj-fm-time yj-fm-up-pct' }, `上传中 ${Math.round(u.p * 100)}%`),
+                  h('span', { class: 'yj-fm-time yj-fm-up-pct' }, t('fs.uploading', { pct: Math.round(u.p * 100) })),
                   h(
                     'span',
                     { class: 'yj-fm-acts is-on' },
                     u.controller
-                      ? h('button', { class: 'yj-btn yj-ibtn yj-fm-up-cancel', type: 'button', 'data-cancel-upload': u.id, 'data-tip': '取消上传' }, ic('close'))
+                      ? h('button', { class: 'yj-btn yj-ibtn yj-fm-up-cancel', type: 'button', 'data-cancel-upload': u.id, 'data-tip': t('fs.cancelUpload') }, ic('close'))
                       : null,
                   ),
                 ),
@@ -724,7 +732,7 @@ export function mountFiles(ctx) {
                 } else {
                   name = [
                     h('span', { class: 'yj-fm-label' }, e.name),
-                    isProt ? h('span', { class: 'yj-fm-lock', 'data-tip': '受保护，不可改名或删除' }, ic('lock')) : null,
+                    isProt ? h('span', { class: 'yj-fm-lock', 'data-tip': t('fs.protectedBadge') }, ic('lock')) : null,
                     e.dir ? h('span', { 'data-slot': 'presence:files-row', 'data-path': p }) : null,
                   ]
                 }
@@ -739,16 +747,16 @@ export function mountFiles(ctx) {
                   },
                   h('span', { class: 'yj-fm-ic' }, e.dir ? folderSvg(18) : fileSvg(e.name, 18)),
                   h('span', { class: 'yj-fm-name' }, name),
-                  h('span', { class: 'yj-fm-size' }, e.dir ? (dirCnt != null ? `${dirCnt} 项` : '—') : fmtEntrySize(e.size)),
+                  h('span', { class: 'yj-fm-size' }, e.dir ? (dirCnt != null ? t('fs.itemCount', { n: dirCnt }) : '—') : fmtEntrySize(e.size)),
                   h('span', { class: 'yj-fm-time' }, entryTime(e)),
                   h(
                     'span',
                     { class: 'yj-fm-acts' },
-                    e.dir ? null : ibtn('reference', 'at', '引用到输入框'),
-                    e.dir && !isRemote ? null : ibtn('download', 'download', '下载'),
-                    ibtn('rename', 'rename', isProt ? '受保护项目，不可改名' : '改名', isProt),
-                    ibtn('delete', 'trash', isProt ? '受保护项目，不可删除' : '删除（移到回收站）', isProt),
-                    h('button', { class: 'yj-btn yj-ibtn yj-fm-more', type: 'button', 'data-act': 'more', 'data-tip': '更多操作' }, '⋯'),
+                    e.dir ? null : ibtn('reference', 'at', t('fs.referenceTip')),
+                    e.dir && !isRemote ? null : ibtn('download', 'download', t('common.download')),
+                    ibtn('rename', 'rename', isProt ? t('fs.protectedNoRename') : t('fs.renameAction'), isProt),
+                    ibtn('delete', 'trash', isProt ? t('fs.protectedNoDelete') : t('fs.deleteToTrash'), isProt),
+                    h('button', { class: 'yj-btn yj-ibtn yj-fm-more', type: 'button', 'data-act': 'more', 'data-tip': t('fs.moreActions') }, '⋯'),
                   ),
                 )
               }),
@@ -759,7 +767,7 @@ export function mountFiles(ctx) {
 
   function renderPreviewBody() {
     if (preview.loading) {
-      return h('div', { class: 'yj-fm-loading' }, ic('refresh'), h('span', null, '正在加载预览…'))
+      return h('div', { class: 'yj-fm-loading' }, ic('refresh'), h('span', null, t('fs.loadingPreview')))
     }
     if (preview.error) {
       return h(
@@ -771,7 +779,7 @@ export function mountFiles(ctx) {
           fileSvg(preview.name, 44),
           h('b', null, preview.name),
           h('span', null, preview.error),
-          h('button', { class: 'yj-btn is-primary', type: 'button', 'data-cmd': 'pv-download' }, ic('download'), '下载文件'),
+          h('button', { class: 'yj-btn is-primary', type: 'button', 'data-cmd': 'pv-download' }, ic('download'), t('fs.downloadFile')),
         ),
       )
     }
@@ -816,7 +824,7 @@ export function mountFiles(ctx) {
           { class: 'yj-fm-pv-card' },
           fileSvg(preview.name, 44),
           h('b', null, preview.name),
-          h('span', null, `${fmtEntrySize(preview.entry?.size)} · 音频`),
+          h('span', null, `${fmtEntrySize(preview.entry?.size)} · ${t('fs.audioFile')}`),
           h('audio', { class: 'yj-fm-pv-audio', src: data.url, controls: true, preload: 'metadata' }),
         ),
       )
@@ -830,12 +838,12 @@ export function mountFiles(ctx) {
           { class: 'yj-fm-pv-card is-pdf' },
           fileSvg(preview.name, 44),
           h('b', null, preview.name),
-          h('span', null, `${fmtEntrySize(preview.entry?.size)} · PDF 文档`),
+          h('span', null, `${fmtEntrySize(preview.entry?.size)} · ${t('fs.pdfFile')}`),
           h(
             'a',
             { class: 'yj-btn is-primary yj-fm-pv-link', href: data.url, target: '_blank', rel: 'noopener noreferrer' },
             ic('eye'),
-            '在新标签页打开 PDF',
+            t('fs.openPdfNewTab'),
           ),
         ),
       )
@@ -849,18 +857,18 @@ export function mountFiles(ctx) {
           { class: 'yj-fm-pv-card' },
           fileSvg(preview.name, 44),
           h('b', null, preview.name),
-          h('span', null, `${fmtEntrySize(preview.entry?.size)} · 暂不支持在线预览此文件类型`),
+          h('span', null, `${fmtEntrySize(preview.entry?.size)} · ${t('fs.previewUnsupported')}`),
           h(
             'a',
             { class: 'yj-btn is-primary yj-fm-pv-link', href: data.url, download: preview.name, rel: 'noopener' },
             ic('download'),
-            '下载文件',
+            t('fs.downloadFile'),
           ),
         ),
       )
     }
     return [
-      data.truncated ? h('div', { class: 'yj-fm-pv-trunc' }, '文件较大，仅展示前 128 KB，请下载查看完整内容') : null,
+      data.truncated ? h('div', { class: 'yj-fm-pv-trunc' }, t('fs.previewTruncated')) : null,
       h('pre', { class: 'yj-fm-pv-code' }, h('code', null, data.text ?? '')),
     ]
   }
@@ -881,9 +889,9 @@ export function mountFiles(ctx) {
           h('b', null, preview.name),
           h('span', null, metaStr),
         ),
-        h('button', { class: 'yj-btn is-primary yj-fm-pv-ref', type: 'button', 'data-cmd': 'pv-reference', 'data-tip': '插入 @文件 引用到输入框' }, ic('at'), '引用'),
-        h('button', { class: 'yj-btn yj-fm-sec', type: 'button', 'data-cmd': 'pv-download' }, ic('download'), '下载'),
-        h('button', { class: 'yj-btn yj-ibtn', type: 'button', 'data-cmd': 'pv-close', 'data-tip': '关闭预览 (Esc)' }, ic('close')),
+        h('button', { class: 'yj-btn is-primary yj-fm-pv-ref', type: 'button', 'data-cmd': 'pv-reference', 'data-tip': t('fs.referenceTip') }, ic('at'), t('fs.reference')),
+        h('button', { class: 'yj-btn yj-fm-sec', type: 'button', 'data-cmd': 'pv-download' }, ic('download'), t('common.download')),
+        h('button', { class: 'yj-btn yj-ibtn', type: 'button', 'data-cmd': 'pv-close', 'data-tip': t('fs.closePreview') }, ic('close')),
       ),
       renderPreviewBody(),
     )
@@ -895,12 +903,16 @@ export function mountFiles(ctx) {
     const dirCount = items.filter((x) => x.dir).length
     const fileCount = items.length - dirCount
     const freeBytes = isRemote ? (dirCache.get(cwd)?.free ?? lastFree) : null
-    const freeSuffix = isRemote ? (freeBytes != null ? ` · 剩余 ${formatBytes(freeBytes)}` : '') : ' · 剩余 41.2 GB'
+    const freeSuffix = isRemote
+      ? freeBytes != null
+        ? t('fs.freeSpace', { size: formatBytes(freeBytes) })
+        : ''
+      : t('fs.freeSpace', { size: '41.2 GB' })
     const summary = inTrash
-      ? `${items.length} 项`
+      ? t('fs.itemCount', { n: items.length })
       : dirCount && fileCount
-        ? `${dirCount} 个文件夹，${fileCount} 个文件${freeSuffix}`
-        : `${items.length} 项${freeSuffix}`
+        ? t('fs.summaryDirsFiles', { dirs: dirCount, files: fileCount, free: freeSuffix })
+        : t('fs.summaryItems', { n: items.length, free: freeSuffix })
 
     const selEntry = !inTrash && selected ? items.find((x) => x.name === selected) : null
     const selProt = Boolean(selEntry?.protected)
@@ -911,21 +923,21 @@ export function mountFiles(ctx) {
             'button',
             { class: 'yj-btn is-quiet yj-fm-foot-trash', type: 'button', 'data-cmd': 'trash' },
             ic('trash'),
-            '回收站',
+            t('fs.trash'),
             h('span', { class: 'yj-fm-count' }, getTrash().length),
           ),
       selEntry
         ? h(
             'div',
             { class: 'yj-fm-selbar' },
-            h('span', { class: 'yj-fm-selbar-name' }, `已选「${selEntry.name}」`),
+            h('span', { class: 'yj-fm-selbar-name' }, t('fs.selected', { name: selEntry.name })),
             selEntry.dir
               ? null
-              : h('button', { class: 'yj-btn is-quiet is-accent', type: 'button', 'data-sel-act': 'reference', 'data-tip': '插入 @文件 引用到输入框' }, h('span', { class: 'yj-fm-sel-ic' }, ic('at')), h('span', null, '引用')),
-            h('button', { class: 'yj-btn is-quiet', type: 'button', 'data-sel-act': selEntry.dir ? 'open' : 'preview' }, h('span', { class: 'yj-fm-sel-ic' }, ic(selEntry.dir ? 'folder' : 'eye')), h('span', null, selEntry.dir ? '打开' : '预览')),
-            selEntry.dir && !isRemote ? null : h('button', { class: 'yj-btn is-quiet', type: 'button', 'data-sel-act': 'download' }, h('span', { class: 'yj-fm-sel-ic' }, ic('download')), h('span', null, '下载')),
-            h('button', { class: 'yj-btn is-quiet', type: 'button', 'data-sel-act': 'rename', disabled: selProt, 'data-tip': selProt ? '受保护项目，不可改名' : null }, h('span', { class: 'yj-fm-sel-ic' }, ic('rename')), h('span', null, '改名')),
-            h('button', { class: 'yj-btn is-quiet is-danger', type: 'button', 'data-sel-act': 'delete', disabled: selProt, 'data-tip': selProt ? '受保护项目，不可删除' : null }, h('span', { class: 'yj-fm-sel-ic' }, ic('trash')), h('span', null, '删除')),
+              : h('button', { class: 'yj-btn is-quiet is-accent', type: 'button', 'data-sel-act': 'reference', 'data-tip': t('fs.referenceTip') }, h('span', { class: 'yj-fm-sel-ic' }, ic('at')), h('span', null, t('fs.reference'))),
+            h('button', { class: 'yj-btn is-quiet', type: 'button', 'data-sel-act': selEntry.dir ? 'open' : 'preview' }, h('span', { class: 'yj-fm-sel-ic' }, ic(selEntry.dir ? 'folder' : 'eye')), h('span', null, selEntry.dir ? t('common.open') : t('common.preview'))),
+            selEntry.dir && !isRemote ? null : h('button', { class: 'yj-btn is-quiet', type: 'button', 'data-sel-act': 'download' }, h('span', { class: 'yj-fm-sel-ic' }, ic('download')), h('span', null, t('common.download'))),
+            h('button', { class: 'yj-btn is-quiet', type: 'button', 'data-sel-act': 'rename', disabled: selProt, 'data-tip': selProt ? t('fs.protectedNoRename') : null }, h('span', { class: 'yj-fm-sel-ic' }, ic('rename')), h('span', null, t('fs.renameAction'))),
+            h('button', { class: 'yj-btn is-quiet is-danger', type: 'button', 'data-sel-act': 'delete', disabled: selProt, 'data-tip': selProt ? t('fs.protectedNoDelete') : null }, h('span', { class: 'yj-fm-sel-ic' }, ic('trash')), h('span', null, t('common.delete'))),
           )
         : null,
       h('span', { class: 'yj-fm-spacer' }),
@@ -966,13 +978,13 @@ export function mountFiles(ctx) {
               class: `yj-btn yj-ibtn yj-fm-side-btn${!sideCollapsed || sideOverlay ? ' is-active' : ''}`,
               type: 'button',
               'data-cmd': 'toggle-sidebar',
-              'data-tip': '切换侧边栏',
+              'data-tip': t('fs.toggleSidebar'),
             },
             ic('sidebar'),
           ),
           h(
             'button',
-            { class: `yj-btn yj-ibtn${canBack ? '' : ' is-disabled'}`, type: 'button', 'data-cmd': 'back', 'data-tip': '后退', disabled: !canBack },
+            { class: `yj-btn yj-ibtn${canBack ? '' : ' is-disabled'}`, type: 'button', 'data-cmd': 'back', 'data-tip': t('common.back'), disabled: !canBack },
             ic('back'),
           ),
           h(
@@ -981,14 +993,14 @@ export function mountFiles(ctx) {
               class: `yj-btn yj-ibtn yj-fm-fwd${canForward ? '' : ' is-disabled'}`,
               type: 'button',
               'data-cmd': 'forward',
-              'data-tip': '前进',
+              'data-tip': t('common.forward'),
               disabled: !canForward,
             },
             ic('chevronRight'),
           ),
           h(
             'button',
-            { class: `yj-btn yj-ibtn${canUp ? '' : ' is-disabled'}`, type: 'button', 'data-cmd': 'up', 'data-tip': '上一级', disabled: !canUp },
+            { class: `yj-btn yj-ibtn${canUp ? '' : ' is-disabled'}`, type: 'button', 'data-cmd': 'up', 'data-tip': t('fs.up'), disabled: !canUp },
             ic('arrowUp'),
           ),
         ),
@@ -1002,44 +1014,44 @@ export function mountFiles(ctx) {
               class: `yj-btn yj-ibtn yj-fm-locate${awayFromProject ? ' is-away' : ''}`,
               type: 'button',
               'data-cmd': 'locate',
-              'data-tip': `定位到当前项目（${rel(projectPath) || '~'}）`,
+              'data-tip': t('fs.locateProject', { path: rel(projectPath) || '~' }),
             },
             ic('target'),
           ),
         ),
       ),
-      // Zone B — 操作与视图工具栏
+      // Zone B — action & view toolbar
       h(
         'div',
         { class: 'yj-fm-tools' },
         inTrash
           ? [
-              h('span', { class: 'yj-fm-note' }, '删除的文件在这里保留 30 天'),
-              h('button', { class: 'yj-btn yj-fm-sec', type: 'button', 'data-cmd': 'locate' }, '返回项目'),
+              h('span', { class: 'yj-fm-note' }, t('fs.trashNote')),
+              h('button', { class: 'yj-btn yj-fm-sec', type: 'button', 'data-cmd': 'locate' }, t('fs.returnToProject')),
             ]
           : [
-              h('button', { class: 'yj-btn is-primary yj-fm-cta', type: 'button', 'data-cmd': 'upload' }, ic('upload'), h('span', null, '上传')),
-              h('button', { class: 'yj-btn yj-fm-sec', type: 'button', 'data-cmd': 'mkdir' }, ic('folderPlus'), h('span', null, '新建文件夹')),
+              h('button', { class: 'yj-btn is-primary yj-fm-cta', type: 'button', 'data-cmd': 'upload' }, ic('upload'), h('span', null, t('fs.upload'))),
+              h('button', { class: 'yj-btn yj-fm-sec', type: 'button', 'data-cmd': 'mkdir' }, ic('folderPlus'), h('span', null, t('fs.newFolder'))),
             ],
         h('span', { class: 'yj-fm-spacer' }),
         h('span', { class: 'yj-fm-here', 'data-slot': 'presence:files-here', 'data-path': cwd }),
         h(
           'div',
-          { class: 'yj-fm-seg', role: 'group', 'aria-label': '视图切换' },
+          { class: 'yj-fm-seg', role: 'group', 'aria-label': t('fs.viewSwitchAria') },
           h(
             'button',
-            { class: `yj-fm-seg-btn${view === 'grid' ? ' is-on' : ''}`, type: 'button', 'data-view': 'grid', 'data-tip': '图标视图' },
+            { class: `yj-fm-seg-btn${view === 'grid' ? ' is-on' : ''}`, type: 'button', 'data-view': 'grid', 'data-tip': t('fs.gridView') },
             ic('grid'),
           ),
           h(
             'button',
-            { class: `yj-fm-seg-btn${view === 'list' ? ' is-on' : ''}`, type: 'button', 'data-view': 'list', 'data-tip': '列表视图' },
+            { class: `yj-fm-seg-btn${view === 'list' ? ' is-on' : ''}`, type: 'button', 'data-view': 'list', 'data-tip': t('fs.listView') },
             ic('list'),
           ),
         ),
         h(
           'button',
-          { class: 'yj-btn yj-fm-sort', type: 'button', 'data-cmd': 'sort', 'data-tip': `排序方式：${sortMode().label}（点击切换）` },
+          { class: 'yj-btn yj-fm-sort', type: 'button', 'data-cmd': 'sort', 'data-tip': t('fs.sortTip', { label: sortMode().label }) },
           ic('sort'),
           h('span', null, sortMode().label),
         ),
@@ -1050,14 +1062,14 @@ export function mountFiles(ctx) {
                 class: `yj-btn yj-ibtn yj-fm-hidden-btn${showHidden ? ' is-active' : ''}`,
                 type: 'button',
                 'data-cmd': 'toggle-hidden',
-                'data-tip': showHidden ? '隐藏点文件' : '显示隐藏文件',
+                'data-tip': showHidden ? t('fs.hideDotfiles') : t('fs.showDotfiles'),
               },
               ic('eye'),
             )
           : null,
-        h('button', { class: `yj-btn yj-ibtn${loading ? ' is-spin' : ''}`, type: 'button', 'data-cmd': 'refresh', 'data-tip': '刷新' }, ic('refresh')),
+        h('button', { class: `yj-btn yj-ibtn${loading ? ' is-spin' : ''}`, type: 'button', 'data-cmd': 'refresh', 'data-tip': t('common.refresh') }, ic('refresh')),
       ),
-      // Zone C — 侧边栏 + 主内容区
+      // Zone C — sidebar + main content
       h(
         'div',
         { class: 'yj-fm-body' },
@@ -1067,14 +1079,14 @@ export function mountFiles(ctx) {
           { class: 'yj-fm-main' },
           renderBanner(),
           view === 'grid' ? renderGrid() : renderList(),
-          inTrash ? null : h('div', { class: 'yj-fm-drop' }, ic('upload'), h('span', null, '把文件拖到这里上传到 ', h('b', null, cwd.split('/').pop() || '~'))),
+          inTrash ? null : h('div', { class: 'yj-fm-drop' }, ic('upload'), h('span', null, t('fs.dropHintPrefix'), h('b', null, cwd.split('/').pop() || '~'))),
           renderPreview(),
         ),
       ),
-      // Zone D — 底部状态栏
+      // Zone D — footer status bar
       h('footer', { class: 'yj-fm-foot' }, ...renderFooterContent()),
-      // 拖放蒙层 & Toast
-      h('div', { class: 'yj-fm-dropover' }, h('div', null, ic('upload'), h('b', null, '松手上传'), h('span', null, `到 ${rel(cwd) || '~'}`))),
+      // Drop overlay & toast
+      h('div', { class: 'yj-fm-dropover' }, h('div', null, ic('upload'), h('b', null, t('fs.dropRelease')), h('span', null, t('fs.dropTo', { path: rel(cwd) || '~' })))),
       h('div', { class: 'yj-fm-toast' }),
     )
 
@@ -1123,7 +1135,7 @@ export function mountFiles(ctx) {
         try {
           target = toDisplayPath(target)
         } catch (err) {
-          toast(err?.message || '非法路径')
+          toast(err?.message || t('fs.err.illegalPath', { seg: '' }))
           return
         }
       }
@@ -1179,7 +1191,7 @@ export function mountFiles(ctx) {
       })
       .catch((err) => {
         if (err?.name === 'AbortError' || seq !== previewSeq || !preview || !root.isConnected) return
-        preview = { ...preview, loading: false, data: null, error: err?.message || '预览加载失败' }
+        preview = { ...preview, loading: false, data: null, error: err?.message || t('fs.toast.previewFailed') }
         render()
       })
   }
@@ -1187,7 +1199,7 @@ export function mountFiles(ctx) {
   function downloadItem(dir, name) {
     if (!name) return
     if (!isRemote) {
-      toast(`开始下载 ${name}`)
+      toast(t('fs.toast.startDownload', { name }))
       return
     }
     try {
@@ -1196,16 +1208,16 @@ export function mountFiles(ctx) {
       document.body.appendChild(a)
       a.click()
       a.remove()
-      toast(`开始下载 ${name}`)
+      toast(t('fs.toast.startDownload', { name }))
     } catch (err) {
-      toast(`下载失败：${err?.message || '未知错误'}`)
+      toast(t('fs.toast.downloadFailed', { msg: err?.message || t('common.unknownError') }))
     }
   }
 
   function startRename(name) {
     const e = findEntry(name)
     if (e?.protected) {
-      toast('受保护项目，无法改名')
+      toast(t('fs.toast.protectedRename'))
       return
     }
     renaming = name
@@ -1216,7 +1228,7 @@ export function mountFiles(ctx) {
   async function deleteItem(name) {
     const e = findEntry(name)
     if (e?.protected) {
-      toast('受保护项目，无法删除')
+      toast(t('fs.toast.protectedDelete'))
       return
     }
     if (!isRemote) {
@@ -1224,7 +1236,7 @@ export function mountFiles(ctx) {
       if (selected === name) selected = null
       if (preview?.name === name) preview = null
       render()
-      toast(`已把 ${name} 移到回收站`, () => {
+      toast(t('fs.toast.movedToTrash', { name }), () => {
         fakeFs.restore(0)
         render()
       })
@@ -1236,7 +1248,7 @@ export function mountFiles(ctx) {
       const res = await remoteFs.remove(targetDir, [name])
       if (!root.isConnected) return
       if (res.failed.length) {
-        toast(`删除失败：${res.error || res.failed[0].error || '操作被拒绝'}`)
+        toast(t('fs.toast.deleteFailed', { msg: res.error || res.failed[0].error || t('fs.toast.actionDenied') }))
       }
       if (res.trashed.length) {
         const trashedId = res.trashed[0].id
@@ -1246,50 +1258,50 @@ export function mountFiles(ctx) {
         await loadRemoteCurrent({ silent: true })
         loadRemoteTrashSilent()
         if (!res.failed.length) {
-          toast(`已把 ${name} 移到回收站`, () => {
+          toast(t('fs.toast.movedToTrash', { name }), () => {
             remoteFs
               .trashRestore([trashedId])
               .then((r) => {
                 if (!root.isConnected) return
-                if (r.failed.length) toast(`撤销失败：${r.error}`)
+                if (r.failed.length) toast(t('fs.toast.undoFailed', { msg: r.error }))
                 else {
                   dirCache.clear()
                   loadRemoteCurrent({ silent: true })
                   loadRemoteTrashSilent()
                 }
               })
-              .catch((err) => toast(`撤销失败：${err?.message || '未知错误'}`))
+              .catch((err) => toast(t('fs.toast.undoFailed', { msg: err?.message || t('common.unknownError') })))
           })
         }
       }
     } catch (err) {
-      toast(`删除失败：${err?.message || '未知错误'}`)
+      toast(t('fs.toast.deleteFailed', { msg: err?.message || t('common.unknownError') }))
     }
   }
 
   function referenceItem(fullPath) {
     const res = adapter.referenceFile?.(fullPath)
     if (res?.ok) {
-      toast(`已引用 @${res.refPath} 到输入框`)
+      toast(t('fs.toast.referenced', { path: res.refPath }))
     } else {
-      toast('引用失败：当前页面未就绪')
+      toast(t('fs.toast.referenceFailed'))
     }
   }
 
   let toastTimer = 0
   function toast(text, undo) {
-    const t = root.querySelector('.yj-fm-toast')
-    if (!t) return
-    fill(t, h('span', null, text), undo ? h('button', { class: 'yj-btn is-quiet', type: 'button', 'data-undo': true }, '撤销') : null)
-    t.classList.add('is-on')
-    t.onclick = (e) => {
+    const el = root.querySelector('.yj-fm-toast')
+    if (!el) return
+    fill(el, h('span', null, text), undo ? h('button', { class: 'yj-btn is-quiet', type: 'button', 'data-undo': true }, t('common.undo')) : null)
+    el.classList.add('is-on')
+    el.onclick = (e) => {
       if (e.target.closest('[data-undo]')) {
         undo()
-        t.classList.remove('is-on')
+        el.classList.remove('is-on')
       }
     }
     clearTimeout(toastTimer)
-    toastTimer = setTimeout(() => t.classList.remove('is-on'), 3600)
+    toastTimer = setTimeout(() => el.classList.remove('is-on'), 3600)
   }
   d.add(() => clearTimeout(toastTimer))
 
@@ -1300,7 +1312,7 @@ export function mountFiles(ctx) {
       const bar = el.querySelector('.yj-fm-progress i')
       if (bar) bar.style.width = `${pct}%`
       const txt = el.querySelector('.yj-fm-up-pct')
-      if (txt) txt.textContent = `上传中 ${pct}%`
+      if (txt) txt.textContent = t('fs.uploading', { pct })
     }
   }
 
@@ -1315,9 +1327,9 @@ export function mountFiles(ctx) {
         if (u.p >= 1) {
           const idx = uploads.indexOf(u)
           if (idx >= 0) uploads.splice(idx, 1)
-          fakeFs.add(u.dir, { name: u.name, dir: false, size: u.size, mtime: '刚刚' })
+          fakeFs.add(u.dir, { name: u.name, dir: false, size: u.size, mtime: t('common.justNow') })
           render()
-          toast(`已上传 ${u.name}`)
+          toast(t('fs.toast.uploaded', { name: u.name }))
           return
         }
         updateUploadProgressDom(u)
@@ -1361,11 +1373,11 @@ export function mountFiles(ctx) {
           if (idx >= 0) uploads.splice(idx, 1)
           if (!root.isConnected) return
           if (cwd === targetDir) {
-            loadRemoteCurrent({ silent: true }).then(() => toast(`已上传 ${u.name}`))
+            loadRemoteCurrent({ silent: true }).then(() => toast(t('fs.toast.uploaded', { name: u.name })))
           } else {
             dirCache.delete(targetDir)
             render()
-            toast(`已上传 ${u.name}`)
+            toast(t('fs.toast.uploaded', { name: u.name }))
           }
         })
         .catch((err) => {
@@ -1374,9 +1386,9 @@ export function mountFiles(ctx) {
           if (!root.isConnected) return
           render()
           if (err?.name === 'AbortError') {
-            toast(`已取消上传 ${u.name}`)
+            toast(t('fs.toast.uploadCancelled', { name: u.name }))
           } else {
-            toast(`上传失败（${u.name}）：${err?.message || '未知错误'}`)
+            toast(t('fs.toast.uploadFailed', { name: u.name, msg: err?.message || t('common.unknownError') }))
           }
         })
     }
@@ -1392,7 +1404,7 @@ export function mountFiles(ctx) {
     renaming = null
     if (entryObj?.protected) {
       if (rerender) render()
-      toast('受保护项目，无法改名')
+      toast(t('fs.toast.protectedRename'))
       return true
     }
 
@@ -1417,7 +1429,7 @@ export function mountFiles(ctx) {
         .catch((err) => {
           if (!root.isConnected) return
           render()
-          toast(`改名失败：${err?.message || '未知错误'}`)
+          toast(t('fs.toast.renameFailed', { msg: err?.message || t('common.unknownError') }))
         })
     }
     if (rerender) render()
@@ -1426,10 +1438,10 @@ export function mountFiles(ctx) {
 
   async function handleMkdir() {
     const entries = getEntries(cwd)
-    let n = '新建文件夹'
-    for (let i = 2; entries.some((x) => x.name === n); i++) n = `新建文件夹 ${i}`
+    let n = t('fs.newFolder')
+    for (let i = 2; entries.some((x) => x.name === n); i++) n = t('fs.newFolderN', { n: i })
     if (!isRemote) {
-      fakeFs.add(cwd, { name: n, dir: true, mtime: '刚刚' })
+      fakeFs.add(cwd, { name: n, dir: true, mtime: t('common.justNow') })
       renaming = n
       selected = n
       render()
@@ -1446,7 +1458,7 @@ export function mountFiles(ctx) {
         render()
       }
     } catch (err) {
-      toast(`新建文件夹失败：${err?.message || '未知错误'}`)
+      toast(t('fs.toast.mkdirFailed', { msg: err?.message || t('common.unknownError') }))
     }
   }
 
@@ -1461,14 +1473,23 @@ export function mountFiles(ctx) {
       const res = kind === 'restore' ? await remoteFs.trashRestore([token]) : await remoteFs.trashPurge([token])
       if (!root.isConnected) return
       if (res.failed.length) {
-        toast(`${kind === 'restore' ? '还原' : '彻底删除'}失败：${res.error}`)
+        toast(
+          kind === 'restore'
+            ? t('fs.toast.restoreFailed', { msg: res.error })
+            : t('fs.toast.purgeFailed', { msg: res.error }),
+        )
       } else if (kind === 'restore') {
         dirCache.clear()
-        toast('已还原文件')
+        toast(t('fs.toast.restored'))
       }
       await loadRemoteCurrent({ silent: true })
     } catch (err) {
-      toast(`${kind === 'restore' ? '还原' : '彻底删除'}失败：${err?.message || '未知错误'}`)
+      const msg = err?.message || t('common.unknownError')
+      toast(
+        kind === 'restore'
+          ? t('fs.toast.restoreFailed', { msg })
+          : t('fs.toast.purgeFailed', { msg }),
+      )
     }
   }
 
@@ -1604,7 +1625,7 @@ export function mountFiles(ctx) {
         fileInput.click()
         return
       }
-      return fakeUpload([`截图 ${new Date().toLocaleTimeString('zh-CN', { hour12: false }).replace(/:/g, '.')}.png`])
+      return fakeUpload([t('fs.screenshotName', { time: new Date().toLocaleTimeString(getIntlLocale(), { hour12: false }).replace(/:/g, '.') })])
     }
     if (cmd === 'mkdir') {
       handleMkdir()

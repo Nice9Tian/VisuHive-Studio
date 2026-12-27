@@ -1,6 +1,7 @@
 // 演示控制条（不属于设计）：左下角，可收起。时间线、速度、五个功能开关、主题、光标参数、重报昵称。
 // 挂在自己的 Shadow DOM 里，和要审的注入层分开。
 import css from './controls.css?inline'
+import { t } from '../i18n/index.js'
 
 const seg = (name, opts, cur) =>
   `<div class="seg" data-seg="${name}">${opts.map(([v, l]) => `<button data-v="${v}" class="${String(v) === String(cur) ? 'on' : ''}">${l}</button>`).join('')}</div>`
@@ -19,29 +20,29 @@ export function mountControls({ ctx, timeline, setTheme, getTheme, reNick, colla
     const st = timeline.state()
     panel.classList.toggle('collapsed', isCollapsed)
     if (isCollapsed) {
-      panel.innerHTML = `<button class="pill" data-act="expand"><span class="tag">DEMO</span>演示控制 ▸</button>`
+      panel.innerHTML = `<button class="pill" data-act="expand"><span class="tag">DEMO</span>${t('demo.title')} ▸</button>`
       return
     }
     panel.innerHTML = `
-      <div class="head"><span class="tag">DEMO</span><b>演示控制</b><span class="not">（不属于设计）</span><button class="x" data-act="collapse" title="收起">▾</button></div>
-      <div class="row"><label>时间线</label>
-        <button class="b" data-act="play">${st.playing ? '❚❚ 暂停' : '▶ 继续'}</button>
-        <button class="b" data-act="restart">↺ 重来</button>
+      <div class="head"><span class="tag">DEMO</span><b>${t('demo.title')}</b><span class="not">${t('demo.notDesign')}</span><button class="x" data-act="collapse" title="${t('demo.collapse')}">▾</button></div>
+      <div class="row"><label>${t('demo.timeline')}</label>
+        <button class="b" data-act="play">${st.playing ? t('demo.pause') : t('demo.play')}</button>
+        <button class="b" data-act="restart">${t('demo.restart')}</button>
         <span class="time"><span data-time>${fmt(st.t)}</span> / ${fmt(st.duration)}</span>
       </div>
       <div class="bar"><i data-bar style="width:${(st.t / st.duration) * 100}%"></i></div>
-      <div class="row"><label>速度</label>${seg('speed', [[0.5, '0.5×'], [1, '1×'], [2, '2×']], st.speed)}</div>
-      <div class="row top"><label>功能开关</label><div class="toggles">
+      <div class="row"><label>${t('demo.speed')}</label>${seg('speed', [[0.5, '0.5×'], [1, '1×'], [2, '2×']], st.speed)}</div>
+      <div class="row top"><label>${t('demo.features')}</label><div class="toggles">
         ${ctx.features
           .list()
           .map((f) => `<label class="tg"><input type="checkbox" data-feature="${f.key}" ${f.on ? 'checked' : ''}/><span>${f.label}</span></label>`)
           .join('')}
       </div></div>
-      <div class="row"><label>主题</label>${seg('theme', [['system', '跟随系统'], ['light', '浅'], ['dark', '深']], getTheme())}</div>
-      <div class="row"><label>光标发送</label>${seg('rate', [[2, '2'], [4, '4'], [8, '8']], ctx.config.get('sendRate'))}<span class="unit">次/秒</span></div>
-      <div class="row"><label>插值时长</label>${seg('interp', [[150, '150'], [300, '300'], [600, '600']], ctx.config.get('interpMs'))}<span class="unit">ms</span></div>
-      <div class="row"><label>身份</label><button class="b" data-act="nick">重报昵称</button><span class="me">${ctx.store.me ? `现在是「${ctx.store.me.name}」` : ''}</span></div>
-      <div class="foot">假用户的动作延迟 0.5～1 秒到达，模拟网络。</div>`
+      <div class="row"><label>${t('demo.theme')}</label>${seg('theme', [['system', t('demo.themeSystem')], ['light', t('demo.themeLight')], ['dark', t('demo.themeDark')]], getTheme())}</div>
+      <div class="row"><label>${t('demo.cursorRate')}</label>${seg('rate', [[2, '2'], [4, '4'], [8, '8']], ctx.config.get('sendRate'))}<span class="unit">${t('demo.perSec')}</span></div>
+      <div class="row"><label>${t('demo.interp')}</label>${seg('interp', [[150, '150'], [300, '300'], [600, '600']], ctx.config.get('interpMs'))}<span class="unit">ms</span></div>
+      <div class="row"><label>${t('demo.identity')}</label><button class="b" data-act="nick">${t('demo.changeNick')}</button><span class="me">${ctx.store.me ? t('demo.currentMe', { name: ctx.store.me.name }) : ''}</span></div>
+      <div class="foot">${t('demo.footer')}</div>`
   }
 
   panel.addEventListener('click', (e) => {

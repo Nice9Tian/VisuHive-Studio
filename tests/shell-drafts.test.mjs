@@ -33,12 +33,12 @@ test('Live vs Mock initial drafts state', () => {
     ['seed-product', 'seed-team', 'seed-final'],
   )
   assert.equal(mock.activeDraftId, 'seed-product')
-  assert.equal(mock.projectName, '产品介绍')
+  assert.equal(mock.projectName, 'Product Intro')
   assert.equal(mock.draftsLoading, false)
   assert.equal(mock.draftsError, null)
   // Mutating mock state must not mutate DEFAULT_DRAFTS
   mock.drafts[0].name = 'changed'
-  assert.equal(DEFAULT_DRAFTS[0].name, '产品介绍')
+  assert.equal(DEFAULT_DRAFTS[0].name, 'Product Intro')
 })
 
 test('buildPromptCutProjectsUrl normalizes trailing slash', () => {

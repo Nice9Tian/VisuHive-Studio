@@ -306,6 +306,83 @@ html[data-color-scheme='dark'] {
   flex: none;
 }
 
+.yj-lang-wrap {
+  height: 30px;
+  padding: 0 6px 0 8px;
+  border: 1px solid var(--shell-border);
+  border-radius: 7px;
+  background: var(--shell-bg-1);
+  color: var(--shell-fg-muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  flex: none;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
+}
+
+.yj-lang-wrap:hover {
+  background: var(--shell-bg-3);
+  border-color: var(--shell-border-strong);
+  color: var(--shell-fg);
+}
+
+.yj-lang-ic {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.yj-lang-select {
+  appearance: auto;
+  border: 0;
+  background: transparent;
+  color: var(--shell-fg);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  padding: 2px 0;
+  cursor: pointer;
+  outline: none;
+}
+
+.yj-lang-select option {
+  background: var(--shell-bg-2);
+  color: var(--shell-fg);
+}
+
+.yj-lang-mob-btn {
+  position: relative;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  color: var(--shell-fg-muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex: none;
+}
+
+.yj-lang-mob-btn .yj-rail-ic {
+  width: 20px;
+  height: 20px;
+}
+
+.yj-lang-mob-select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
 .yj-pc-bar-acts {
   display: none;
   align-items: center;
@@ -1245,48 +1322,55 @@ html[data-color-scheme='dark'] .yj-files-badge {
 .yj-mob-list-brand {
   display: inline-flex;
   align-items: center;
-  gap: 9px;
+  gap: 7px;
   min-width: 0;
+  flex: 1;
 }
 
 .yj-mob-list-brand .yj-brand {
-  width: 32px;
-  height: 32px;
+  width: 30px;
+  height: 30px;
   border-radius: 9px;
-  font-size: 12px;
+  font-size: 11.5px;
+  flex: none;
 }
 
 .yj-mob-list-brand .yj-brand-title {
-  font-size: 15.5px;
+  font-size: 15px;
+  white-space: nowrap;
+  flex: none;
 }
 
 .yj-mob-list-tabname {
-  font-size: 15.5px;
+  font-size: 14.5px;
   font-weight: 600;
   color: var(--shell-fg-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .yj-mob-list-actions {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   flex: none;
 }
 
 .yj-mob-topbar .yj-tool-btn {
-  width: 44px;
-  height: 44px;
+  width: 36px;
+  height: 36px;
   border-radius: 10px;
 }
 
 .yj-mob-topbar .yj-tool-btn .yj-rail-ic {
-  width: 20px;
-  height: 20px;
+  width: 19px;
+  height: 19px;
 }
 
 .yj-mob-online-pill {
-  height: 38px;
-  padding: 0 12px;
+  height: 34px;
+  padding: 0 10px;
   border-radius: 999px;
   border: 1px solid var(--shell-border);
   background: var(--shell-bg-1);

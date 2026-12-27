@@ -1,6 +1,8 @@
 // Real Files Panel adapter for the `desktop-files` HTTP API under `{baseUrl}`.
 // Every `/api/*` request sends `X-Desktop-Files: 1`.
 
+import { getIntlLocale, getLocale, t } from '../../i18n/index.js'
+
 const API_HEADER = { 'X-Desktop-Files': '1' }
 const DEFAULT_CHUNK_SIZE = 8 * 1024 * 1024 // 8 MiB (safe under 80 MiB proxy limit)
 const DEFAULT_PREVIEW_BYTES = 128 * 1024 // 128 KiB text preview cap
@@ -42,7 +44,7 @@ export function toRelPath(input) {
   for (const seg of s.split('/')) {
     if (!seg || seg === '.') continue
     if (seg === '..' || seg.includes('\0')) {
-      throw new Error(`非法路径：不允许包含 "${seg === '..' ? '..' : '\\0'}"`)
+      throw new Error(t('fs.err.illegalPath', { seg: seg === '..' ? '..' : '\\0' }))
     }
     out.push(seg)
   }
@@ -61,15 +63,15 @@ export function joinRelPath(dir, name) {
   return cleanDir ? `${cleanDir}/${cleanName}` : cleanName
 }
 
-function assertSingleName(name, label = '名称') {
+function assertSingleName(name, label = t('fs.err.nameLabel')) {
   const s = String(name ?? '').trim()
   if (!s || s === '.' || s === '..' || s.includes('/') || s.includes('\0')) {
-    throw new Error(`非法${label}：${s || '(空)'}`)
+    throw new Error(t('fs.err.illegalName', { label, value: s || t('fs.err.empty') }))
   }
   return s
 }
 
-export function formatTime(mtime, nowMs = Date.now()) {
+export function formatTime(mtime, nowMs = Date.now(), locale = getLocale()) {
   if (mtime == null || mtime === '') return ''
   let ms
   if (typeof mtime === 'number') {
@@ -89,9 +91,11 @@ export function formatTime(mtime, nowMs = Date.now()) {
   const startOfDay = (dt) => new Date(dt.getFullYear(), dt.getMonth(), dt.getDate()).getTime()
   const diffDays = Math.round((startOfDay(now) - startOfDay(d)) / 86_400_000)
 
-  if (diffDays === 0) return `今天 ${hm}`
-  if (diffDays === 1) return `昨天 ${hm}`
-  if (d.getFullYear() === now.getFullYear()) return `${d.getMonth() + 1}月${d.getDate()}日`
+  if (diffDays === 0) return t('common.todayAt', { time: hm }, locale)
+  if (diffDays === 1) return t('common.yesterdayAt', { time: hm }, locale)
+  if (d.getFullYear() === now.getFullYear()) {
+    return new Intl.DateTimeFormat(getIntlLocale(locale), { month: 'short', day: 'numeric' }).format(d)
+  }
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 }
 
@@ -130,7 +134,10 @@ async function readResponseJson(res) {
 }
 
 function makeHttpError(res, data) {
-  const msg = (data && typeof data.error === 'string' && data.error) || `请求失败 (${res.status}${res.statusText ? ` ${res.statusText}` : ''})`
+  const statusText = res.statusText ? ` ${res.statusText}` : ''
+  const msg =
+    (data && typeof data.error === 'string' && data.error) ||
+    t('fs.err.requestFailed', { status: res.status, statusText })
   const err = new Error(msg)
   err.status = res.status
   err.data = data
@@ -138,7 +145,7 @@ function makeHttpError(res, data) {
 }
 
 function makeAbortError() {
-  const err = new Error('操作已取消')
+  const err = new Error(t('fs.err.aborted'))
   err.name = 'AbortError'
   return err
 }
@@ -164,7 +171,7 @@ async function sliceChunkBytes(file, start, end) {
     }
     return part
   }
-  throw new Error('不支持的上传文件对象')
+  throw new Error(t('fs.err.unsupportedUpload'))
 }
 
 function getFileSize(file) {
@@ -267,7 +274,7 @@ export function createRemoteFs({ baseUrl, fetchImpl = globalThis.fetch, chunkSiz
 
   function zipUrl(dir, names) {
     const relDir = toRelPath(dir)
-    const list = (Array.isArray(names) ? names : [names]).map((n) => assertSingleName(n, '文件名'))
+    const list = (Array.isArray(names) ? names : [names]).map((n) => assertSingleName(n, t('fs.err.fileNameLabel')))
     const qs = [`dir=${encodeURIComponent(relDir)}`, ...list.map((n) => `n=${encodeURIComponent(n)}`)].join('&')
     return `${base}/zip?${qs}`
   }
@@ -317,8 +324,8 @@ export function createRemoteFs({ baseUrl, fetchImpl = globalThis.fetch, chunkSiz
 
   async function mkdir(dir, name, { parents = false, signal } = {}) {
     const relDir = toRelPath(dir)
-    const cleanName = parents ? toRelPath(name) : assertSingleName(name, '文件夹名')
-    if (!cleanName) throw new Error('文件夹名不能为空')
+    const cleanName = parents ? toRelPath(name) : assertSingleName(name, t('fs.err.folderNameLabel'))
+    if (!cleanName) throw new Error(t('fs.err.emptyFolderName'))
     return apiJson('/api/mkdir', {
       method: 'POST',
       body: { path: relDir, name: cleanName, parents: !!parents },
@@ -328,8 +335,8 @@ export function createRemoteFs({ baseUrl, fetchImpl = globalThis.fetch, chunkSiz
 
   async function rename(dir, oldName, newName, { signal } = {}) {
     const relDir = toRelPath(dir)
-    const from = assertSingleName(oldName, '原名称')
-    const to = assertSingleName(newName, '新名称')
+    const from = assertSingleName(oldName, t('fs.err.oldNameLabel'))
+    const to = assertSingleName(newName, t('fs.err.newNameLabel'))
     return apiJson('/api/rename', {
       method: 'POST',
       body: { path: relDir, from, to },
@@ -339,7 +346,7 @@ export function createRemoteFs({ baseUrl, fetchImpl = globalThis.fetch, chunkSiz
 
   async function remove(dir, names, { signal } = {}) {
     const relDir = toRelPath(dir)
-    const listNames = (Array.isArray(names) ? names : [names]).map((n) => assertSingleName(n, '名称'))
+    const listNames = (Array.isArray(names) ? names : [names]).map((n) => assertSingleName(n, t('fs.err.nameLabel')))
     if (!listNames.length) return { trashed: [], failed: [], error: null }
     const data = await apiJson('/api/delete', {
       method: 'POST',
@@ -348,8 +355,9 @@ export function createRemoteFs({ baseUrl, fetchImpl = globalThis.fetch, chunkSiz
     })
     const trashed = Array.isArray(data.trashed) ? data.trashed : []
     const failed = Array.isArray(data.failed) ? data.failed : []
+    const sep = getLocale() === 'en' ? '; ' : '；'
     const error = failed.length
-      ? failed.map((f) => `${f.name}: ${f.error || '删除失败'}`).join('；')
+      ? failed.map((f) => `${f.name}: ${f.error || t('fs.err.deleteFailed')}`).join(sep)
       : null
     return { trashed, failed, error }
   }
@@ -370,7 +378,7 @@ export function createRemoteFs({ baseUrl, fetchImpl = globalThis.fetch, chunkSiz
     const relDir = toRelPath(dir)
     const rawName = relativeName || file?.webkitRelativePath || file?.name
     const cleanName = toRelPath(rawName)
-    if (!cleanName) throw new Error('上传文件名不能为空')
+    if (!cleanName) throw new Error(t('fs.err.emptyUploadName'))
 
     const size = getFileSize(file)
     const mtime = typeof file?.lastModified === 'number' ? file.lastModified : Date.now()
@@ -381,7 +389,7 @@ export function createRemoteFs({ baseUrl, fetchImpl = globalThis.fetch, chunkSiz
       signal,
     })
     const id = started.id
-    if (!id) throw new Error('服务器未返回上传任务 ID')
+    if (!id) throw new Error(t('fs.err.missingUploadId'))
 
     let offset = typeof started.have === 'number' ? started.have : 0
     let done = false
@@ -464,7 +472,7 @@ export function createRemoteFs({ baseUrl, fetchImpl = globalThis.fetch, chunkSiz
   function trashBody(idsOrAll) {
     if (idsOrAll === 'all' || idsOrAll === true || idsOrAll?.all === true) return { all: true }
     const ids = (Array.isArray(idsOrAll) ? idsOrAll : [idsOrAll]).filter((x) => x != null && x !== '')
-    if (!ids.length) throw new Error('未指定回收站项目')
+    if (!ids.length) throw new Error(t('fs.err.missingTrashIds'))
     return { ids }
   }
 
@@ -476,8 +484,9 @@ export function createRemoteFs({ baseUrl, fetchImpl = globalThis.fetch, chunkSiz
     })
     const done = Array.isArray(data.done) ? data.done : []
     const failed = Array.isArray(data.failed) ? data.failed : []
+    const sep = getLocale() === 'en' ? '; ' : '；'
     const error = failed.length
-      ? failed.map((f) => `${f.id}: ${f.error || '还原失败'}`).join('；')
+      ? failed.map((f) => `${f.id}: ${f.error || t('fs.err.restoreFailed')}`).join(sep)
       : null
     return { done, failed, error }
   }
@@ -490,8 +499,9 @@ export function createRemoteFs({ baseUrl, fetchImpl = globalThis.fetch, chunkSiz
     })
     const done = Array.isArray(data.done) ? data.done : []
     const failed = Array.isArray(data.failed) ? data.failed : []
+    const sep = getLocale() === 'en' ? '; ' : '；'
     const error = failed.length
-      ? failed.map((f) => `${f.id}: ${f.error || '彻底删除失败'}`).join('；')
+      ? failed.map((f) => `${f.id}: ${f.error || t('fs.err.purgeFailed')}`).join(sep)
       : null
     return { done, failed, error }
   }

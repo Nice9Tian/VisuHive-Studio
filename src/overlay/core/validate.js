@@ -123,6 +123,6 @@ export function sanitizeInbound(type, payload) {
   const rule = RULES[type]
   if (!rule) return payload
   const out = rule(payload)
-  if (!out) console.info(`[yj] 丢掉不合规的 ${type}`, payload)
+  if (!out) console.info(`[yj] dropped invalid ${type}`, payload)
   return out
 }
