@@ -1,34 +1,84 @@
 // 假用户的固定循环时间线（60 秒一圈）。
 // 每人一个 state(t)：在哪（会话 / 文件面板）、视图位置（消息序号的小数：13.6 = 第 14 条的 60% 处）、光标锚点。
 // 光标锚点和视图位置都按页面结构给（消息 id + 百分比），和以后服务器传的一样。
+import { getLocale } from '../i18n/index.js'
+
+const L = (en, zh, ja) => {
+  const loc = getLocale()
+  return loc === 'zh-CN' ? zh : loc === 'ja' ? ja : en
+}
+
 export const DURATION = 60
 
 export const USERS = [
-  { id: 'wang', name: '小王', colorIdx: 1 },
-  { id: 'li', name: '小李', colorIdx: 2 },
-  { id: 'chen', name: '小陈', colorIdx: 3 },
+  { id: 'wang', name: L('Alex', '小王', '佐藤'), colorIdx: 1 },
+  { id: 'li', name: L('Maya', '小李', '鈴木'), colorIdx: 2 },
+  { id: 'chen', name: L('Sam', '小陈', '高橋'), colorIdx: 3 },
 ]
 
-// 聊天的去处（和服务器传的 to 一样）
+// Chat destinations (same shape as server `to`)
 const CH = (channel) => ({ kind: 'channel', board: 'public', channel })
-const DM_ME = { kind: 'dm', user: 'me' } // 私信给我
+const DM_ME = { kind: 'dm', user: 'me' }
 
-// 通讯录：所有登记过的昵称（小王、小李、小陈在线，其余不在线）。lastSeen 是几分钟前来过。
 export const DIRECTORY = [
   ...USERS.map((u) => ({ ...u, ago: 0 })),
-  { id: 'zhou', name: '老周', colorIdx: 4, ago: 95 },
-  { id: 'may', name: '阿May', colorIdx: 6, ago: 60 * 26 },
-  { id: 'zhao', name: '小赵', colorIdx: 8, ago: 60 * 24 * 3 },
-  { id: 'liu', name: '大刘', colorIdx: 9, ago: 60 * 24 * 12 },
+  { id: 'zhou', name: L('Dan', '老周', '田中'), colorIdx: 4, ago: 95 },
+  { id: 'may', name: L('May', '阿May', 'メイ'), colorIdx: 6, ago: 60 * 26 },
+  { id: 'zhao', name: L('Kai', '小赵', '伊藤'), colorIdx: 8, ago: 60 * 24 * 3 },
+  { id: 'liu', name: L('Leo', '大刘', '渡辺'), colorIdx: 9, ago: 60 * 24 * 12 },
 ]
 
-// 打开页面时已经有的聊天记录（不在线的人以前发的）。ago：几分钟前；seen：以前读过（老周那条私信没读过）。
 export const SEED_CHAT = [
-  { from: 'zhou', to: CH('random'), text: '周五的团建改到下周三了，地点不变', ago: 130, seen: true },
-  { from: 'may', to: CH('random'), text: '收到～', ago: 126, seen: true },
-  { from: 'zhao', to: CH('help'), text: '有人知道 opencode 的 key 在哪换吗？', ago: 60 * 24 * 3 + 20, seen: true },
-  { from: 'zhou', to: CH('help'), text: '仪表盘 → 设置 → API key，换完要重开一下会话', ago: 60 * 24 * 3, seen: true },
-  { from: 'zhou', to: DM_ME, text: '上周的部署文档我放在 docs/deploy.md 了，有空帮我看看哪里没写清楚', ago: 60 * 20 },
+  {
+    from: 'zhou',
+    to: CH('random'),
+    text: L(
+      'Friday team hangout moved to next Wednesday, same place.',
+      '周五的团建改到下周三了，地点不变',
+      '金曜のチーム交流会は来週の水曜に変更になりました。場所は同じです。',
+    ),
+    ago: 130,
+    seen: true,
+  },
+  {
+    from: 'may',
+    to: CH('random'),
+    text: L('Got it!', '收到～', '了解です！'),
+    ago: 126,
+    seen: true,
+  },
+  {
+    from: 'zhao',
+    to: CH('help'),
+    text: L(
+      'Anyone know where to rotate the OpenCode API key?',
+      '有人知道 opencode 的 key 在哪换吗？',
+      'OpenCode の API キーはどこで変更できますか？',
+    ),
+    ago: 60 * 24 * 3 + 20,
+    seen: true,
+  },
+  {
+    from: 'zhou',
+    to: CH('help'),
+    text: L(
+      'Dashboard -> Settings -> API key, then reopen the session.',
+      '仪表盘 → 设置 → API key，换完要重开一下会话',
+      'ダッシュボード → 設定 → API キーで変更して、セッションを開き直してください。',
+    ),
+    ago: 60 * 24 * 3,
+    seen: true,
+  },
+  {
+    from: 'zhou',
+    to: DM_ME,
+    text: L(
+      'I put last week’s deploy doc in docs/deploy.md — let me know if anything is unclear.',
+      '上周的部署文档我放在 docs/deploy.md 了，有空帮我看看哪里没写清楚',
+      '先週のデプロイ手順書を docs/deploy.md に置きました。分かりにくい点があれば教えてください。',
+    ),
+    ago: 60 * 20,
+  },
 ]
 
 const smooth = (k) => k * k * (3 - 2 * k)
@@ -79,9 +129,33 @@ export const SCRIPTS = {
   // 小王：一直在会话 A。先在靠下的位置看，慢慢往上滚到「记住我」的代码块，晃光标指着依赖数组那一行，停一会，再往下滚。
   wang: {
     events: [
-      { at: 19.2, chat: '看这个 useEffect，依赖是不是漏了', to: CH('lobby') },
-      { at: 42, chat: '嗯，漏了 email，我来改 useRememberMe', to: CH('lobby') },
-      { at: 53, chat: 'vite 6 的 optimizeDeps.include 现在要写完整路径吗？', to: CH('help') },
+      {
+        at: 19.2,
+        chat: L(
+          'Look at this useEffect — is a dependency missing?',
+          '看这个 useEffect，依赖是不是漏了',
+          'この useEffect、依存配列が抜けていませんか？',
+        ),
+        to: CH('lobby'),
+      },
+      {
+        at: 42,
+        chat: L(
+          'Yep, missing email. I’ll update useRememberMe.',
+          '嗯，漏了 email，我来改 useRememberMe',
+          'そうですね、email が抜けていました。useRememberMe を直します。',
+        ),
+        to: CH('lobby'),
+      },
+      {
+        at: 53,
+        chat: L(
+          'Does optimizeDeps.include in Vite 6 need full paths now?',
+          'vite 6 的 optimizeDeps.include 现在要写完整路径吗？',
+          'Vite 6 の optimizeDeps.include はフルパス指定が必要ですか？',
+        ),
+        to: CH('help'),
+      },
     ],
     state(t) {
       const N = 30
@@ -108,8 +182,20 @@ export const SCRIPTS = {
   // 小李：先在会话 B，中途切到会话 A（看最上面），再回会话 B。
   li: {
     events: [
-      { at: 31, chat: '上传那个我来改', to: CH('lobby') },
-      { at: 36, chat: '你也在重构登录页吧？「记住我」那块要不要我顺手一起改了，免得我们俩改冲突', to: DM_ME },
+      {
+        at: 31,
+        chat: L('I’ll handle the upload fix.', '上传那个我来改', 'アップロードの方は私が直します。'),
+        to: CH('lobby'),
+      },
+      {
+        at: 36,
+        chat: L(
+          'Are you also refactoring Login? Want me to update "Remember me" too so we don’t conflict?',
+          '你也在重构登录页吧？「记住我」那块要不要我顺手一起改了，免得我们俩改冲突',
+          'ログイン画面をリファクタリング中ですよね？コンフリクトを避けるため「ログイン保持」も一緒に直しましょうか？',
+        ),
+        to: DM_ME,
+      },
     ],
     state(t) {
       if (t >= 16 && t < 34) {
@@ -126,7 +212,17 @@ export const SCRIPTS = {
   },
   // 小陈：大部分时间在文件面板里看 demo/src，偶尔回会话 C。
   chen: {
-    events: [{ at: 46, chat: 'scripts/ 里的周报脚本我改好了，有空看看', to: CH('lobby') }],
+    events: [
+      {
+        at: 46,
+        chat: L(
+          'Updated the weekly report script in scripts/ — take a look when you can.',
+          'scripts/ 里的周报脚本我改好了，有空看看',
+          'scripts/ の週報スクリプトを更新しました。時間のある時に確認してください。',
+        ),
+        to: CH('lobby'),
+      },
+    ],
     state(t) {
       const base = '~/yujian-studio-projects/demo/src'
       if (t >= 30 && t < 40) {

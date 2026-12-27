@@ -30,7 +30,7 @@ export function createBus() {
         try {
           fn(payload)
         } catch (e) {
-          console.error(`[yj] ${type} 处理出错`, e)
+          console.error(`[yj] handler error for ${type}`, e)
         }
       }
     },

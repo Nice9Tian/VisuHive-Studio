@@ -4,6 +4,7 @@
 //  - 和我在同一个会话时：输入框上方一条「小王 也在这个会话里」
 //  - 会话标题栏上的「n人在线」按钮（点开是名单）；文件面板里的人（填进别的模块留出的 data-slot="presence:*"）
 import css from './presence.css?inline'
+import { joinList, t } from '../../i18n/index.js'
 import { createDisposer } from '../core/dispose.js'
 import { avatarEl, stackEl, userStyle } from '../ui/avatar.js'
 import { h, fill, raw } from '../ui/dom.js'
@@ -33,7 +34,7 @@ export function mountPresence(ctx) {
     const sig = `${p.name}|${p.colorIdx}`
     if (b.sig !== sig) {
       b.sig = sig
-      fill(b.el, avatarEl(p, BUBBLE, `${p.name} 正在看`))
+      fill(b.el, avatarEl(p, BUBBLE, t('presence.viewing', { name: p.name })))
     }
     return b
   }
@@ -56,25 +57,25 @@ export function mountPresence(ctx) {
   d.listen(online, 'click', () => togglePop())
 
   const where = (p) => {
-    if (p.loc?.kind === 'session') return `在看「${adapter.sessionTitle(p.loc.sessionId)}」`
-    if (p.loc?.kind === 'files') return `在文件面板 · ${p.loc.path.replace(/^~\/yujian-studio-projects\//, '')}`
-    return '刚进来'
+    if (p.loc?.kind === 'session') return t('presence.whereSession', { title: adapter.sessionTitle(p.loc.sessionId) })
+    if (p.loc?.kind === 'files') return t('presence.whereFiles', { path: p.loc.path.replace(/^~\/yujian-studio-projects\//, '') })
+    return t('presence.justJoined')
   }
   function myWhere() {
     const tool = adapter.activeTool?.() || 'opencode'
-    if (tool === 'promptcut') return '在 PromptCut · 视觉剪辑'
-    if (tool === 'canvas') return '在 Canvas · 画布'
+    if (tool === 'promptcut') return t('presence.myWherePromptCut')
+    if (tool === 'canvas') return t('presence.myWhereCanvas')
     const sid = adapter.sessionId()
-    return sid ? `在看「${adapter.sessionTitle(sid)}」` : '在工作区'
+    return sid ? t('presence.whereSession', { title: adapter.sessionTitle(sid) }) : t('presence.myWhereWorkspace')
   }
   function renderPop() {
     const me = store.me
     const others = store.list()
     fill(
       pop,
-      h('div', { class: 'yj-pr-pop-title' }, `在线 ${others.length + (me ? 1 : 0)} 人`),
+      h('div', { class: 'yj-pr-pop-title' }, t('presence.popTitle', { n: others.length + (me ? 1 : 0) })),
       me
-        ? h('div', { class: 'yj-pr-row is-me' }, avatarEl(me, 24), h('div', null, h('div', { class: 'yj-pr-name' }, me.name, h('span', null, '（我）')), h('div', { class: 'yj-pr-where' }, myWhere())))
+        ? h('div', { class: 'yj-pr-row is-me' }, avatarEl(me, 24), h('div', null, h('div', { class: 'yj-pr-name' }, me.name, h('span', null, t('common.meTag'))), h('div', { class: 'yj-pr-where' }, myWhere())))
         : null,
       others.map((p) => {
         const go = p.loc?.kind === 'session' ? p.loc.sessionId : ''
@@ -83,7 +84,7 @@ export function mountPresence(ctx) {
           { class: 'yj-pr-row', dataset: { go } },
           avatarEl(p, 24),
           h('div', null, h('div', { class: 'yj-pr-name' }, p.name), h('div', { class: 'yj-pr-where' }, where(p))),
-          go ? h('span', { class: 'yj-pr-go' }, '去看看') : null,
+          go ? h('span', { class: 'yj-pr-go' }, t('presence.goSee')) : null,
         )
       }),
     )
@@ -111,24 +112,28 @@ export function mountPresence(ctx) {
   // 总在线人数（含我），和名单弹层一致；头像只在「这个会话里」那一组出现，这里只放图标和数字
   function renderOnline() {
     const all = [store.me, ...store.list()].filter(Boolean)
-    fill(online, raw(icon('people')), h('span', { class: 'yj-pr-online-n' }, all.length), h('span', { class: 'yj-pr-online-l yj-top-label' }, '人在线'))
-    online.dataset.tip = `在线 ${all.length} 人：${all.map((p) => (p === store.me ? `${p.name}（我）` : p.name)).join('、')} · 点开看谁在哪`
+    fill(online, raw(icon('people')), h('span', { class: 'yj-pr-online-n' }, all.length), h('span', { class: 'yj-pr-online-l yj-top-label' }, t('presence.onlineLabel')))
+    online.dataset.tip = t('presence.onlineTip', {
+      n: all.length,
+      names: joinList(all.map((p) => (p === store.me ? `${p.name}${t('common.meTag')}` : p.name))),
+    })
   }
 
   // ---- 内容（位置在逐帧里算） ----
   function rebuild() {
     const mine = adapter.sessionId()
     const here = mine ? store.inSession(mine) : []
-    fill(head, here.length ? stackEl(here, 24, 4, (p) => `${p.name} 正在看这个会话`) : null)
+    fill(head, here.length ? stackEl(here, 24, 4, (p) => t('presence.viewingThisSession', { name: p.name })) : null)
     head.hidden = !here.length
     const ids = here.map((p) => p.id).join(',')
     if (here.length) {
-      const names = here.flatMap((p, i) => [i ? '、' : null, h('b', { class: 'u', style: userStyle(p) }, p.name)])
+      const sep = joinList(['a', 'b']).slice(1, -1)
+      const names = here.flatMap((p, i) => [i ? sep : null, h('b', { class: 'u', style: userStyle(p) }, p.name)])
       fill(
         notice,
         stackEl(here, 18, 3),
-        h('span', { class: 'yj-pr-notice-text' }, names, ' 也在这个会话里'),
-        h('span', { class: 'yj-pr-notice-sub' }, `${here.length + 1} 人同时提问，回答会混在一起`),
+        h('span', { class: 'yj-pr-notice-text' }, names, t('presence.alsoInSession')),
+        h('span', { class: 'yj-pr-notice-sub' }, t('presence.multiPromptWarn', { n: here.length + 1 })),
       )
       if (ids !== noticeIds) {
         notice.classList.remove('is-new')
@@ -172,13 +177,13 @@ export function mountPresence(ctx) {
       let make = null
       if (kind === 'presence:files-entry') {
         list = inFiles
-        make = () => stackEl(list, 15, 2, (p) => `${p.name} 在文件面板`)
+        make = () => stackEl(list, 15, 2, (p) => t('presence.inFilesPanel', { name: p.name }))
       } else if (kind === 'presence:files-here') {
         list = inFiles.filter((p) => p.loc.path === path)
-        make = () => [stackEl(list, 18, 3, (p) => `${p.name} 也在这个文件夹`), h('span', { class: 'yj-pr-here' }, `${list.map((p) => p.name).join('、')} 也在这里`)]
+        make = () => [stackEl(list, 18, 3, (p) => t('presence.alsoInFolder', { name: p.name })), h('span', { class: 'yj-pr-here' }, t('presence.alsoHere', { names: joinList(list.map((p) => p.name)) }))]
       } else if (kind === 'presence:files-row') {
         list = inFiles.filter((p) => p.loc.path === path || p.loc.path.startsWith(`${path}/`))
-        make = () => stackEl(list, 16, 2, (p) => `${p.name} 在 ${p.loc.path.split('/').slice(-2).join('/')}`)
+        make = () => stackEl(list, 16, 2, (p) => t('presence.inPath', { name: p.name, path: p.loc.path.split('/').slice(-2).join('/') }))
       } else continue
       const sig = list.map((p) => `${p.id}|${p.name}|${p.colorIdx}`).join()
       if (slotSig.get(slot) !== sig) {

@@ -393,10 +393,10 @@ test('path helpers normalize paths and block traversal', () => {
   assert.equal(joinRelPath('~/projects', 'demo/file.txt'), 'projects/demo/file.txt')
   assert.equal(joinRelPath('~', 'README.md'), 'README.md')
 
-  assert.throws(() => toRelPath('../secret'), /非法路径/)
-  assert.throws(() => toRelPath('projects/../../etc/passwd'), /非法路径/)
-  assert.throws(() => toRelPath('~/..'), /非法路径/)
-  assert.throws(() => toRelPath('bad\0name'), /非法路径/)
+  assert.throws(() => toRelPath('../secret'), /Invalid path/)
+  assert.throws(() => toRelPath('projects/../../etc/passwd'), /Invalid path/)
+  assert.throws(() => toRelPath('~/..'), /Invalid path/)
+  assert.throws(() => toRelPath('bad\0name'), /Invalid path/)
 
   assert.equal(formatBytes(512), '512 B')
   assert.equal(formatBytes(2048), '2.0 KB')
@@ -404,7 +404,7 @@ test('path helpers normalize paths and block traversal', () => {
 
   const now = new Date('2026-12-09T15:30:00').getTime()
   const todayTs = Math.floor(new Date('2026-12-09T09:05:00').getTime() / 1000)
-  assert.equal(formatTime(todayTs, now), '今天 09:05')
+  assert.equal(formatTime(todayTs, now), 'Today 09:05')
 })
 
 test('remote-fs full desktop-files API contract', async (t) => {
@@ -460,7 +460,7 @@ test('remote-fs full desktop-files API contract', async (t) => {
     const res2 = await fs.mkdir('projects/demo', 'deep/sub', { parents: true })
     assert.equal(res2.path, 'projects/demo/deep/sub')
 
-    await assert.rejects(() => fs.mkdir('projects/demo', 'bad/name'), /非法文件夹名/)
+    await assert.rejects(() => fs.mkdir('projects/demo', 'bad/name'), /Invalid folder name/)
     await assert.rejects(() => fs.mkdir('projects/demo', 'assets'), /目录已存在/)
   })
 
@@ -473,7 +473,7 @@ test('remote-fs full desktop-files API contract', async (t) => {
     assert.equal(demo.entries.some((e) => e.name === 'notes.txt'), false)
 
     await assert.rejects(() => fs.rename('projects/demo', 'locked.txt', 'unlocked.txt'), /受保护/)
-    await assert.rejects(() => fs.rename('projects/demo', 'notes-v2.txt', '../escape'), /非法新名称/)
+    await assert.rejects(() => fs.rename('projects/demo', 'notes-v2.txt', '../escape'), /Invalid new name/)
   })
 
   await t.test('remove() handles partial failures cleanly', async () => {
@@ -585,7 +585,7 @@ test('remote-fs full desktop-files API contract', async (t) => {
       fs.viewUrl('projects/demo/photo.png'),
       `${baseUrl}/view?p=${encodeURIComponent('projects/demo/photo.png')}`,
     )
-    assert.throws(() => fs.downloadUrl('../escape.txt'), /非法路径/)
+    assert.throws(() => fs.downloadUrl('../escape.txt'), /Invalid path/)
   })
 
   await t.test('preview() handles image, video, audio, pdf, text, truncation, empty file, binary fallback, and HTTP errors', async () => {

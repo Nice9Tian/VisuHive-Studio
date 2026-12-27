@@ -1,6 +1,7 @@
 // 仿 OpenCode 2.4.4 网页的底图。只是演示用的背景，不是要审的设计。
 // 它暴露的 data-oc-* 属性相当于以后真实现时 adapter 要在 OpenCode DOM 里找的那几处。
 import './replica.css'
+import { t } from '../i18n/index.js'
 import { sessions, project } from './data.js'
 import { colorStyle, initialOf } from '../overlay/core/palette.js'
 
@@ -24,7 +25,13 @@ const I = {
 }
 const icon = (n, cls = '') => `<svg class="oc-i ${cls}" viewBox="0 0 16 16" aria-hidden="true">${I[n]}</svg>`
 
-const TOOL_LABEL = { read: '读取', edit: '编辑', write: '写入', bash: '运行', grep: '搜索' }
+const TOOL_LABEL = {
+  read: t('replica.tool.read'),
+  edit: t('replica.tool.edit'),
+  write: t('replica.tool.write'),
+  bash: t('replica.tool.bash'),
+  grep: t('replica.tool.grep'),
+}
 const KW = /\b(const|let|var|function|return|export|import|from|type|async|await|if|else|try|finally|for|of|in|def|yield|print|as|new|typeof|null|true|false|None|while|class|with)\b/g
 
 function highlight(line, lang) {
@@ -69,7 +76,7 @@ function renderPart(p) {
       </div>`
     case 'code':
       return `<div class="oc-code" ${p.anchor ? `data-anchor="${p.anchor}"` : ''}>
-        <div class="oc-code-head"><span>${p.lang}</span><span class="oc-code-copy">复制</span></div>
+        <div class="oc-code-head"><span>${p.lang}</span><span class="oc-code-copy">${t('common.copy')}</span></div>
         <pre>${p.v
           .split('\n')
           .map((l, i) => `<span class="oc-ln" data-line="${i + 1}"><span class="oc-ln-no">${i + 1}</span><span class="oc-ln-tx">${highlight(l, p.lang) || ' '}</span></span>`)
@@ -91,8 +98,8 @@ function renderPart(p) {
 }
 
 function renderUserAvatar(sender, time) {
-  const s = sender || { name: '我', colorIdx: 0, isMe: true }
-  const init = s.isMe && s.name === '我' ? '我' : initialOf(s.name)
+  const s = sender || { name: t('replica.me'), colorIdx: 0, isMe: true }
+  const init = s.isMe && s.name === t('replica.me') ? initialOf(s.name) : initialOf(s.name)
   const tip = time ? `${s.name} · ${time}` : s.name
   return `<span class="oc-user-av" style="${colorStyle(s.colorIdx)}" title="${esc(tip)}" aria-label="${esc(tip)}">${esc(init)}</span>`
 }
@@ -110,18 +117,18 @@ export function mountReplica(root) {
   <div class="oc-root">
     <nav class="oc-rail">
       <div class="oc-rail-proj is-active" title="${project.name}">d</div>
-      <div class="oc-rail-proj" title="添加项目">${icon('plus')}</div>
+      <div class="oc-rail-proj" title="${esc(t('replica.addProject'))}">${icon('plus')}</div>
       <div class="oc-rail-spacer"></div>
-      <button class="oc-icon-btn" title="设置">${icon('gear')}</button>
-      <button class="oc-icon-btn" title="帮助">${icon('help')}</button>
+      <button class="oc-icon-btn" title="${esc(t('replica.settings'))}">${icon('gear')}</button>
+      <button class="oc-icon-btn" title="${esc(t('replica.help'))}">${icon('help')}</button>
     </nav>
     <aside class="oc-sidebar" data-oc-sidebar>
       <div class="oc-proj-head">
         <div class="oc-proj-name">${project.name}</div>
         <div class="oc-proj-path">${project.path}</div>
       </div>
-      <button class="oc-new-session">${icon('plus')}<span>新建会话</span><kbd>⌘⇧S</kbd></button>
-      <div class="oc-sess-label">会话</div>
+      <button class="oc-new-session">${icon('plus')}<span>${esc(t('replica.newSession'))}</span><kbd>⌘⇧S</kbd></button>
+      <div class="oc-sess-label">${esc(t('replica.sessions'))}</div>
       <div class="oc-sess-list">
         ${sessions.map((s) => `<a class="oc-sess" href="#/session/${s.id}" data-oc-session-item="${s.id}"><span class="oc-sess-title">${s.title}</span></a>`).join('')}
       </div>
@@ -129,24 +136,24 @@ export function mountReplica(root) {
     <div class="oc-scrim"></div>
     <main class="oc-main">
       <header class="oc-header" data-oc-header>
-        <button class="oc-icon-btn oc-hamburger" title="会话列表">${icon('menu')}</button>
+        <button class="oc-icon-btn oc-hamburger" title="${esc(t('replica.sessionList'))}">${icon('menu')}</button>
         <div class="oc-header-title"><span class="oc-title"></span><span class="oc-title-meta"></span></div>
         <div class="oc-header-actions" data-oc-header-actions>
-          <button class="oc-icon-btn" title="分享">${icon('share')}</button>
-          <button class="oc-icon-btn" title="更多">${icon('more')}</button>
+          <button class="oc-icon-btn" title="${esc(t('replica.share'))}">${icon('share')}</button>
+          <button class="oc-icon-btn" title="${esc(t('replica.more'))}">${icon('more')}</button>
         </div>
       </header>
       <div class="oc-scroller" data-oc-scroller><div class="oc-col" data-oc-column></div></div>
       <div class="oc-composer-wrap">
         <div class="oc-composer" data-oc-composer>
           <div class="oc-composer-mentions" data-oc-mentions></div>
-          <textarea rows="2" placeholder="问点什么…  输入 @ 引用文件，/ 使用命令"></textarea>
+          <textarea rows="2" placeholder="${esc(t('replica.placeholder'))}"></textarea>
           <div class="oc-composer-foot">
             <span class="oc-chip oc-chip-agent">Build</span>
             <span class="oc-chip">Claude Sonnet 4.5</span>
             <span class="oc-composer-spacer"></span>
-            <button class="oc-icon-btn" title="附件">${icon('attach')}</button>
-            <button class="oc-send" title="发送" data-oc-send>${icon('send')}</button>
+            <button class="oc-icon-btn" title="${esc(t('replica.attach'))}">${icon('attach')}</button>
+            <button class="oc-send" title="${esc(t('replica.send'))}" data-oc-send>${icon('send')}</button>
           </div>
         </div>
       </div>
@@ -164,7 +171,7 @@ export function mountReplica(root) {
     if (current === s.id) return
     current = s.id
     $('.oc-title').textContent = s.title
-    $('.oc-title-meta').textContent = `${s.messages.length} 条消息 · ${s.updated}`
+    $('.oc-title-meta').textContent = t('replica.meta', { count: s.messages.length, updated: s.updated })
     col.innerHTML = s.messages.map(renderMessage).join('') + '<div class="oc-col-end"></div>'
     root.querySelectorAll('.oc-sess').forEach((el) => el.classList.toggle('is-active', el.dataset.ocSessionItem === s.id))
     rootEl.classList.remove('sidebar-open')
@@ -192,7 +199,7 @@ export function mountReplica(root) {
     mentionsEl.innerHTML = mentions
       .map(
         (p, idx) =>
-          `<span class="oc-mention-chip" data-mention="file" data-path="${esc(p)}" title="${esc(p)}"><span class="oc-mention-text">@${esc(p)}</span><button class="oc-mention-rm" type="button" data-rm-mention="${idx}" aria-label="移除引用">×</button></span>`,
+          `<span class="oc-mention-chip" data-mention="file" data-path="${esc(p)}" title="${esc(p)}"><span class="oc-mention-text">@${esc(p)}</span><button class="oc-mention-rm" type="button" data-rm-mention="${idx}" aria-label="${esc(t('replica.removeMention'))}">×</button></span>`,
       )
       .join('')
   }
@@ -243,7 +250,7 @@ export function mountReplica(root) {
       id: `${s.id.toLowerCase()}-${String(s.messages.length + 1).padStart(2, '0')}`,
       role: 'user',
       parts: [{ t: 'text', v: text }],
-      sender: { id: 'me', name: me?.name || '我', colorIdx: me?.colorIdx ?? 0, isMe: true },
+      sender: { id: 'me', name: me?.name || t('replica.me'), colorIdx: me?.colorIdx ?? 0, isMe: true },
       time,
     }
     s.messages.push(msg)

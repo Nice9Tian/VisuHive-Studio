@@ -1,6 +1,7 @@
 // 悬浮窗：能拖动、缩放、最小化，能吸附到右侧变成侧栏（拖到右边缘松手也会吸附）。
 // 手机宽度下变成底部抽屉，同时只开一个。文件面板和聊天板共用。
 import css from './windows.css?inline'
+import { t } from '../../i18n/index.js'
 import { icon } from './icons.js'
 
 const DOCK_MIN = 300
@@ -146,9 +147,9 @@ export function createWindowManager(host, bus, { keepOut } = {}) {
         <span class="yj-win-title">${title}</span>
         <span class="yj-win-extra"></span>
         <span class="yj-win-actions">
-          <button class="yj-btn yj-ibtn" data-act="dock" data-tip="吸附到右侧">${icon('dockRight')}</button>
-          <button class="yj-btn yj-ibtn" data-act="min" data-tip="最小化">${icon('minimize')}</button>
-          <button class="yj-btn yj-ibtn" data-act="close" data-tip="关闭">${icon('close')}</button>
+          <button class="yj-btn yj-ibtn" data-act="dock" data-tip="${t('win.dockRight')}">${icon('dockRight')}</button>
+          <button class="yj-btn yj-ibtn" data-act="min" data-tip="${t('win.minimize')}">${icon('minimize')}</button>
+          <button class="yj-btn yj-ibtn" data-act="close" data-tip="${t('win.close')}">${icon('close')}</button>
         </span>
       </header>
       <div class="yj-win-body"></div>
@@ -164,10 +165,10 @@ export function createWindowManager(host, bus, { keepOut } = {}) {
     const syncButtons = () => {
       const b = el.querySelector('[data-act="dock"]')
       b.innerHTML = icon(state.docked ? 'undock' : 'dockRight')
-      b.dataset.tip = state.docked ? '取消吸附，变回悬浮窗' : '吸附到右侧'
+      b.dataset.tip = state.docked ? t('win.undock') : t('win.dockRight')
       const m = el.querySelector('[data-act="min"]')
       m.innerHTML = icon(state.minimized ? 'maximize' : 'minimize')
-      m.dataset.tip = state.minimized ? '还原' : '最小化'
+      m.dataset.tip = state.minimized ? t('win.restore') : t('win.minimize')
       el.classList.toggle('is-min', state.minimized)
     }
 

@@ -1,5 +1,6 @@
 // Real OpenCode 2.4.4 same-origin iframe bridge & session synchronization (REST + iframe postMessage).
 // Pure ES module (CSS is imported in src/main.js) so helpers and bridge logic can be tested directly in Node.
+import { getLocale, syncOpenCodeLocale, t } from '../i18n/index.js'
 
 const SESSION_ID_RE = /\/session\/([A-Za-z0-9_-]+)/
 const DEFAULT_POLL_MS = 10_000
@@ -381,13 +382,13 @@ export function formatRelativeUpdated(ts, now = Date.now()) {
   if (ms == null) return ''
 
   const diffSec = Math.max(0, Math.floor((now - ms) / 1000))
-  if (diffSec < 60) return '刚刚'
+  if (diffSec < 60) return t('common.justNow')
   const diffMin = Math.floor(diffSec / 60)
-  if (diffMin < 60) return `${diffMin} 分钟前`
+  if (diffMin < 60) return t('common.minutesAgo', { n: diffMin })
   const diffHr = Math.floor(diffMin / 60)
-  if (diffHr < 24) return `${diffHr} 小时前`
+  if (diffHr < 24) return t('common.hoursAgo', { n: diffHr })
   const diffDay = Math.floor(diffHr / 24)
-  if (diffDay < 7) return `${diffDay} 天前`
+  if (diffDay < 7) return t('common.daysAgo', { n: diffDay })
   const d = new Date(ms)
   const mm = String(d.getMonth() + 1).padStart(2, '0')
   const dd = String(d.getDate()).padStart(2, '0')
@@ -430,7 +431,7 @@ export function normalizeSessionList(raw, { now = Date.now() } = {}) {
     if (!id) continue
 
     const rawTitle = item.title ?? item.name ?? item.slug ?? ''
-    const title = typeof rawTitle === 'string' && rawTitle.trim() ? rawTitle.trim() : '未命名会话'
+    const title = typeof rawTitle === 'string' && rawTitle.trim() ? rawTitle.trim() : t('oc.untitledSession')
 
     const rawUpdated = item.time?.updated ?? item.updatedAt ?? item.updated ?? item.time?.created ?? item.createdAt ?? null
     const updatedAt = toTimestampMs(rawUpdated)
@@ -620,7 +621,7 @@ export function mountOpenCodeBridge(
       const text = titleNode?.textContent?.trim()
       if (text) return text
     } catch {}
-    return '会话'
+    return t('oc.session')
   }
 
   const updateTitleBar = () => {
@@ -688,7 +689,7 @@ export function mountOpenCodeBridge(
     const retryBtn = doc.createElement('button')
     retryBtn.type = 'button'
     retryBtn.className = 'yj-oc-banner-btn is-primary'
-    retryBtn.textContent = '重试连接'
+    retryBtn.textContent = t('oc.retryConnect')
     retryBtn.addEventListener('click', () => {
       reload()
     })
@@ -696,7 +697,7 @@ export function mountOpenCodeBridge(
     const openBtn = doc.createElement('button')
     openBtn.type = 'button'
     openBtn.className = 'yj-oc-banner-btn'
-    openBtn.textContent = '在新标签打开'
+    openBtn.textContent = t('oc.openInNewTab')
     openBtn.addEventListener('click', () => {
       try {
         globalThis.window?.open?.(rootUrl, '_blank', 'noopener')
@@ -714,7 +715,7 @@ export function mountOpenCodeBridge(
     titlebarTextEl = doc.createElement('span')
     titlebarTextEl.className = 'yj-oc-titlebar-text'
     titlebarTextEl.setAttribute('data-oc-titlebar-text', '')
-    titlebarTextEl.textContent = '会话'
+    titlebarTextEl.textContent = t('oc.session')
     titlebarEl.appendChild(titlebarTextEl)
 
     frame = doc.createElement('iframe')
@@ -722,6 +723,7 @@ export function mountOpenCodeBridge(
     frame.title = 'OpenCode'
     frame.setAttribute('allow', 'clipboard-read; clipboard-write')
     if (!deferMount) {
+      syncOpenCodeLocale(getLocale())
       frameMounted = true
       frame.src = appendEmbedParams(rootUrl, currentThemePref)
     }
@@ -859,6 +861,7 @@ export function mountOpenCodeBridge(
 
     clearSpaNavFallback()
     nativeNavReady = false
+    syncOpenCodeLocale(getLocale())
     const wasMounted = frameMounted
     frameMounted = true
     if (!wasMounted) {
@@ -882,6 +885,7 @@ export function mountOpenCodeBridge(
     if (destroyed || !frame || frameMounted) return false
     clearSpaNavFallback()
     nativeNavReady = false
+    syncOpenCodeLocale(getLocale())
     frameMounted = true
     let target = appendEmbedParams(rootUrl, currentThemePref)
     if (currentSessionId) {
@@ -1054,8 +1058,8 @@ export function mountOpenCodeBridge(
         loading = false
         const fallbackMsg =
           res.status === 503
-            ? 'OpenCode 服务未运行或暂不可用（503）'
-            : `OpenCode 接口异常（HTTP ${res.status}）`
+            ? t('oc.err.unavailable503')
+            : t('oc.err.httpError', { status: res.status })
         lastError = await readErrorMessage(res, fallbackMsg)
         setBanner(lastError)
         pushToShell()
@@ -1085,7 +1089,7 @@ export function mountOpenCodeBridge(
       online = false
       loading = false
       lastStatusCode = null
-      lastError = '无法连接到 OpenCode 服务'
+      lastError = t('oc.err.cannotConnect')
       setBanner(lastError)
       pushToShell()
       return { ok: false, sessions, status: null, error: lastError }
@@ -1125,8 +1129,8 @@ export function mountOpenCodeBridge(
         online = false
         const fallbackMsg =
           res.status === 503
-            ? 'OpenCode 服务未运行，无法新建会话（503）'
-            : `新建会话失败（HTTP ${res.status}）`
+            ? t('oc.err.createUnavailable503')
+            : t('oc.err.createFailed', { status: res.status })
         lastError = await readErrorMessage(res, fallbackMsg)
         setBanner(lastError)
         pushToShell()
@@ -1148,7 +1152,7 @@ export function mountOpenCodeBridge(
     } catch {
       if (destroyed) return null
       online = false
-      lastError = '无法连接到 OpenCode 服务，新建会话失败'
+      lastError = t('oc.err.createCannotConnect')
       setBanner(lastError)
       pushToShell()
       return null

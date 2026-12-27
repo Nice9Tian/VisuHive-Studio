@@ -3,6 +3,7 @@
 //   在我视口上方 → 贴消息区顶边，带 ↑；在下方 → 贴底边，带 ↓；在视口里 → 没有箭头，停在对应高度。
 // 眼睛放在消息栏右侧；几个人都在上方（或下方）时并排；点眼睛平滑滚过去。
 import css from './eyes.css?inline'
+import { t } from '../../i18n/index.js'
 import { createDisposer } from '../core/dispose.js'
 import { icon } from '../ui/icons.js'
 import { userStyle } from '../ui/avatar.js'
@@ -47,7 +48,7 @@ export function mountEyes(ctx) {
       e.el.setAttribute('style', userStyle(p))
       e.el.querySelector('.yj-eye-name').textContent = p.name
       e.el.querySelector('.yj-eye-init').textContent = initialOf(p.name)
-      e.el.dataset.tip = `${p.name} 看到这里 · 点一下跳过去`
+      e.el.dataset.tip = t('eyes.viewingHere', { name: p.name })
     }
     return e
   }
@@ -134,7 +135,7 @@ export function mountEyes(ctx) {
       const pt = (pointing.get(e.id) || 0) > performance.now()
       if (pt !== e.el.classList.contains('is-pointing')) {
         e.el.classList.toggle('is-pointing', pt)
-        e.el.dataset.tip = pt ? `${e.name} 在指着什么 · 点一下跳过去` : `${e.name} 看到这里 · 点一下跳过去`
+        e.el.dataset.tip = pt ? t('eyes.pointing', { name: e.name }) : t('eyes.viewingHere', { name: e.name })
       }
     }
 

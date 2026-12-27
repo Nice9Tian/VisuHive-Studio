@@ -9,40 +9,42 @@
 //  - 界面：左栏按 boards 逐个渲染（板名 + 频道），多一个板不用改结构；底部「小组聊天板 · 以后」是占位入口。
 //  - 地址：消息的 to = { kind:'channel', board, channel } 已经带了 board，小组板的消息天然分开。
 import css from './chat.css?inline'
+import { getIntlLocale, t } from '../../i18n/index.js'
 import { createDisposer } from '../core/dispose.js'
 import { avatarEl, userStyle } from '../ui/avatar.js'
 import { h, fill, raw } from '../ui/dom.js'
 import { icon } from '../ui/icons.js'
 
-const hhmm = (ts) => new Date(ts).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
+const hhmm = (ts) => new Date(ts).toLocaleTimeString(getIntlLocale(), { hour: '2-digit', minute: '2-digit', hour12: false })
 const dayTime = (ts) => {
   const d = new Date(ts)
   const today = new Date()
   if (d.toDateString() === today.toDateString()) return hhmm(ts)
   const y = new Date(today - 86400_000)
-  if (d.toDateString() === y.toDateString()) return `昨天 ${hhmm(ts)}`
-  return `${d.getMonth() + 1}月${d.getDate()}日 ${hhmm(ts)}`
+  if (d.toDateString() === y.toDateString()) return t('common.yesterdayAt', { time: hhmm(ts) })
+  const datePart = new Intl.DateTimeFormat(getIntlLocale(), { month: 'short', day: 'numeric' }).format(d)
+  return `${datePart} ${hhmm(ts)}`
 }
 const ago = (ts) => {
-  if (!ts) return '很久没来了'
+  if (!ts) return t('chat.longAgo')
   const m = Math.round((Date.now() - ts) / 60000)
-  if (m < 60) return `${Math.max(1, m)} 分钟前来过`
-  if (m < 60 * 24) return `${Math.round(m / 60)} 小时前来过`
-  return `${Math.round(m / 60 / 24)} 天前来过`
+  if (m < 60) return t('chat.seenMinutesAgo', { n: Math.max(1, m) })
+  if (m < 60 * 24) return t('chat.seenHoursAgo', { n: Math.round(m / 60) })
+  return t('chat.seenDaysAgo', { n: Math.round(m / 60 / 24) })
 }
 const ic = (name, cls) => raw(icon(name, cls))
 
-// 服务器还没发 chat:boards 时的缺省：只有公共板
+// Default board before the server sends chat:boards
 export const DEFAULT_BOARDS = [
   {
     id: 'public',
-    name: '公共',
+    name: t('chat.board.publicName'),
     members: '*',
-    note: '所有人都在',
+    note: t('chat.board.publicNote'),
     channels: [
-      { id: 'lobby', name: '大厅', topic: '所有人都能看到' },
-      { id: 'help', name: '求助', topic: '卡住了在这里喊一声' },
-      { id: 'random', name: '闲聊', topic: '随便聊' },
+      { id: 'lobby', name: t('chat.ch.lobby'), topic: t('chat.ch.lobbyTopic') },
+      { id: 'help', name: t('chat.ch.help'), topic: t('chat.ch.helpTopic') },
+      { id: 'random', name: t('chat.ch.random'), topic: t('chat.ch.randomTopic') },
     ],
   },
 ]
@@ -66,7 +68,7 @@ export function mountChat(ctx) {
 
   const win = ctx.windows.create({
     key: 'chat',
-    title: '聊天',
+    title: t('chat.title'),
     iconName: 'chat',
     order: 1,
     dockWeight: 1,
@@ -80,23 +82,23 @@ export function mountChat(ctx) {
     },
   })
   d.add(() => win.destroy())
-  const item = ctx.launcher.register({ key: 'chat', order: 20, iconName: 'chat', label: '聊天', onClick: () => win.toggle() })
+  const item = ctx.launcher.register({ key: 'chat', order: 20, iconName: 'chat', label: t('chat.title'), onClick: () => win.toggle() })
   d.add(() => item.remove())
 
   // ---- 骨架：左栏、消息区、通讯录、输入框（输入框常驻，换频道不丢正在打的字） ----
   const side = h('nav', { class: 'yj-ch-side' })
   const list = h('div', { class: 'yj-ch-list' })
-  const peopleSearch = h('input', { class: 'yj-input yj-ch-search', placeholder: '找人：输入昵称', maxlength: 24 })
+  const peopleSearch = h('input', { class: 'yj-input yj-ch-search', placeholder: t('chat.searchPlaceholder'), maxlength: 24 })
   const peopleList = h('div', { class: 'yj-ch-plist' })
   const people = h('div', { class: 'yj-ch-people' }, h('div', { class: 'yj-ch-people-head' }, ic('search', 'yj-ch-search-ic'), peopleSearch), peopleList)
   const input = h('input', { class: 'yj-input', maxlength: 500 })
-  const form = h('form', { class: 'yj-ch-form' }, input, h('button', { class: 'yj-btn yj-ibtn', type: 'submit', 'data-tip': '发送（回车）' }, ic('enter')))
+  const form = h('form', { class: 'yj-ch-form' }, input, h('button', { class: 'yj-btn yj-ibtn', type: 'submit', 'data-tip': t('chat.sendTip') }, ic('enter')))
   const main = h('div', { class: 'yj-ch-main' }, list, people, form)
   const chWrap = h('div', { class: 'yj-ch', 'data-mobile-step': mobileStep }, side, main)
   win.body.append(chWrap)
 
-  // 移动端聊天详情页左上角 40×40 返回按钮（插入窗口标题栏，桌面端隐藏）
-  const mobBackBtn = h('button', { class: 'yj-btn yj-ibtn yj-ch-mob-back', type: 'button', 'aria-label': '返回频道列表', title: '返回列表' }, ic('back'))
+  // Mobile chat detail back button
+  const mobBackBtn = h('button', { class: 'yj-btn yj-ibtn yj-ch-mob-back', type: 'button', 'aria-label': t('chat.backToChannels'), title: t('shell.backToList') }, ic('back'))
   const winBar = win.el.querySelector('.yj-win-bar')
   if (winBar) winBar.insertBefore(mobBackBtn, winBar.firstChild)
 
@@ -133,7 +135,16 @@ export function mountChat(ctx) {
         h(
           'div',
           { class: 'yj-ch-group' },
-          h('div', { class: 'yj-ch-board', 'data-tip': b.members === '*' ? '公共聊天板：所有人默认都在' : `${b.members.length} 个人的聊天板，别人看不到` }, b.members === '*' ? null : ic('lock', 'yj-ch-lock'), h('b', null, b.name), h('span', null, b.note || (b.members === '*' ? '所有人' : `${b.members.length} 人`))),
+          h(
+            'div',
+            {
+              class: 'yj-ch-board',
+              'data-tip': b.members === '*' ? t('chat.board.publicTip') : t('chat.board.privateTip', { n: b.members.length }),
+            },
+            b.members === '*' ? null : ic('lock', 'yj-ch-lock'),
+            h('b', null, b.name),
+            h('span', null, b.note || (b.members === '*' ? t('chat.board.everyone') : t('chat.board.peopleCount', { n: b.members.length }))),
+          ),
           b.channels.map((c) => {
             const v = { kind: 'channel', board: b.id, channel: c.id }
             return navBtn(v, [h('span', { class: 'yj-ch-badge-ic' }, ic('hash', 'yj-ch-hash')), h('span', { class: 'yj-ch-nav-name' }, c.name)], unread.get(keyOf(v)) || 0)
@@ -143,7 +154,7 @@ export function mountChat(ctx) {
       h(
         'div',
         { class: 'yj-ch-group is-dm' },
-        navBtn({ kind: 'people' }, [h('span', { class: 'yj-ch-badge-ic' }, ic('mail', 'yj-ch-hash')), h('span', { class: 'yj-ch-nav-name' }, '私信')], dmUnread(), { 'data-tip': '给某个人单独发消息：点开选人' }),
+        navBtn({ kind: 'people' }, [h('span', { class: 'yj-ch-badge-ic' }, ic('mail', 'yj-ch-hash')), h('span', { class: 'yj-ch-nav-name' }, t('chat.dm'))], dmUnread(), { 'data-tip': t('chat.dmTip') }),
         dmOrder.map((id) => {
           const p = personOf(id)
           if (!p) return null
@@ -152,7 +163,7 @@ export function mountChat(ctx) {
         }),
       ),
       // 以后的小组聊天板：现在只是占位，不能点
-      h('div', { class: 'yj-ch-future', 'data-tip': '以后：几个人单独开一个聊天板（比如前端一个、后端一个），不在里面的人看不到' }, ic('plus'), h('span', null, '小组聊天板'), h('em', null, '以后')),
+      h('div', { class: 'yj-ch-future', 'data-tip': t('chat.futureGroupTip') }, ic('plus'), h('span', null, t('chat.futureGroup')), h('em', null, t('chat.futureTag'))),
     )
   }
 
@@ -171,10 +182,10 @@ export function mountChat(ctx) {
   function emptyEl() {
     if (view.kind === 'dm') {
       const p = personOf(view.user)
-      return h('div', { class: 'yj-ch-empty' }, ic('mail'), h('p', null, `和 ${p?.name || '?'} 的私信，只有你们两个看得到。`, h('br'), online(view.user) ? '对方在线。' : '对方现在不在线，上线后会看到。'))
+      return h('div', { class: 'yj-ch-empty' }, ic('mail'), h('p', null, t('chat.emptyDm', { name: p?.name || '?' }), h('br'), online(view.user) ? t('chat.peerOnline') : t('chat.peerOffline')))
     }
     const c = channelOf(view)
-    return h('div', { class: 'yj-ch-empty' }, ic('hash'), h('p', null, `#${c?.name || ''} 还没有消息。`, h('br'), '这里的话只在你们几个人之间，不会发给 AI。'))
+    return h('div', { class: 'yj-ch-empty' }, ic('hash'), h('p', null, t('chat.emptyChannel', { name: c?.name || '' }), h('br'), t('chat.channelNote')))
   }
   function renderList() {
     const msgs = convs.get(keyOf(view)) || []
@@ -187,14 +198,14 @@ export function mountChat(ctx) {
   function personRow(p) {
     const peer = store.peers.get(p.id)
     let where = ago(p.lastSeen)
-    if (peer) where = peer.loc?.kind === 'session' ? `在线 · 在看「${adapter.sessionTitle(peer.loc.sessionId)}」` : peer.loc?.kind === 'files' ? '在线 · 在文件面板' : '在线'
+    if (peer) where = peer.loc?.kind === 'session' ? t('chat.onlineWhereSession', { title: adapter.sessionTitle(peer.loc.sessionId) }) : peer.loc?.kind === 'files' ? t('chat.onlineWhereFiles') : t('chat.online')
     const n = unread.get(`dm:${p.id}`) || 0
     return h(
       'button',
       { class: `yj-ch-person${peer ? '' : ' is-off'}`, type: 'button', 'data-key': `dm:${p.id}` },
       h('span', { class: 'yj-ch-avwrap' }, avatarEl(p, 28), onlineDot(p.id)),
       h('span', { class: 'yj-ch-person-main' }, h('b', null, p.name), h('span', null, where)),
-      n ? count(n, 'is-red') : h('span', { class: 'yj-ch-person-go' }, '发私信'),
+      n ? count(n, 'is-red') : h('span', { class: 'yj-ch-person-go' }, t('chat.dmStart')),
     )
   }
   function renderPeople() {
@@ -202,26 +213,27 @@ export function mountChat(ctx) {
     for (const p of store.list()) if (!all.has(p.id)) all.set(p.id, { id: p.id, name: p.name, colorIdx: p.colorIdx })
     const q = search.trim()
     const ppl = [...all.values()].filter((p) => p.id !== 'me' && (!q || p.name.includes(q)))
-    const on = ppl.filter((p) => online(p.id)).sort((a, b) => a.name.localeCompare(b.name, 'zh'))
+    const intl = getIntlLocale()
+    const on = ppl.filter((p) => online(p.id)).sort((a, b) => a.name.localeCompare(b.name, intl))
     const off = ppl.filter((p) => !online(p.id)).sort((a, b) => (b.lastSeen || 0) - (a.lastSeen || 0))
     fill(
       peopleList,
-      on.length ? [h('div', { class: 'yj-ch-plabel' }, `在线 · ${on.length}`), on.map(personRow)] : null,
-      off.length ? [h('div', { class: 'yj-ch-plabel' }, `不在线 · ${off.length}`), off.map(personRow)] : null,
-      !on.length && !off.length ? h('div', { class: 'yj-ch-empty' }, h('p', null, q ? `没有叫「${q}」的人` : '还没有别人登记过昵称')) : null,
+      on.length ? [h('div', { class: 'yj-ch-plabel' }, t('chat.onlineGroup', { n: on.length })), on.map(personRow)] : null,
+      off.length ? [h('div', { class: 'yj-ch-plabel' }, t('chat.offlineGroup', { n: off.length })), off.map(personRow)] : null,
+      !on.length && !off.length ? h('div', { class: 'yj-ch-empty' }, h('p', null, q ? t('chat.noMatch', { q }) : t('chat.noPeers'))) : null,
     )
   }
 
-  // ---- 标题栏右侧：现在在哪 ----
+  // Header context
   function renderHead() {
-    if (view.kind === 'people') return fill(win.extra, h('span', { class: 'yj-ch-where' }, ic('mail', 'yj-ch-hash'), h('b', null, '私信')), h('span', { class: 'yj-ch-sub' }, '选一个人，单独说话'))
+    if (view.kind === 'people') return fill(win.extra, h('span', { class: 'yj-ch-where' }, ic('mail', 'yj-ch-hash'), h('b', null, t('chat.dm'))), h('span', { class: 'yj-ch-sub' }, t('chat.dmSubTitle')))
     if (view.kind === 'dm') {
       const p = personOf(view.user)
-      return fill(win.extra, h('span', { class: 'yj-ch-where' }, p ? avatarEl(p, 18) : null, h('b', null, p?.name || '?')), h('span', { class: 'yj-ch-sub' }, `${online(view.user) ? '在线' : '不在线'} · 只有你们两个看得到`))
+      return fill(win.extra, h('span', { class: 'yj-ch-where' }, p ? avatarEl(p, 18) : null, h('b', null, p?.name || '?')), h('span', { class: 'yj-ch-sub' }, t('chat.dmHeaderSub', { status: online(view.user) ? t('chat.online') : t('chat.offline') })))
     }
     const b = boardOf(view.board)
     const c = channelOf(view)
-    fill(win.extra, h('span', { class: 'yj-ch-where' }, ic('hash', 'yj-ch-hash'), h('b', null, c?.name || '')), h('span', { class: 'yj-ch-sub' }, `${b?.name || ''} · ${c?.topic || '不发给 AI'}`))
+    fill(win.extra, h('span', { class: 'yj-ch-where' }, ic('hash', 'yj-ch-hash'), h('b', null, c?.name || '')), h('span', { class: 'yj-ch-sub' }, t('chat.chHeaderSub', { board: b?.name || '', topic: c?.topic || t('chat.notSentToAi') })))
   }
 
   function render() {
@@ -234,7 +246,7 @@ export function mountChat(ctx) {
     if (isPeople) renderPeople()
     else {
       renderList()
-      input.placeholder = view.kind === 'dm' ? `私信 ${personOf(view.user)?.name || ''}，回车发送` : `发到 #${channelOf(view)?.name || ''}，回车发送`
+      input.placeholder = view.kind === 'dm' ? t('chat.dmPlaceholder', { name: personOf(view.user)?.name || '' }) : t('chat.chPlaceholder', { name: channelOf(view)?.name || '' })
     }
   }
 
@@ -277,7 +289,7 @@ export function mountChat(ctx) {
       syncBadge()
       const p = personOf(m.from)
       if (p && !win.isVisible()) {
-        const where = m.to.kind === 'dm' ? '私信' : `#${channelOf(m.to)?.name || ''}`
+        const where = m.to.kind === 'dm' ? t('chat.dmLabel') : `#${channelOf(m.to)?.name || ''}`
         item.peek({ who: p, where, text: m.text, onClick: () => (go(parseKey(k), { focus: false }), win.open()) })
       }
     }
@@ -310,7 +322,7 @@ export function mountChat(ctx) {
     lastLoc.set(id, loc)
     if (!ctx.config.get('chatJoinNotices')) return
     if (!p || loc.kind !== 'session' || !prev || (prev.kind === 'session' && prev.sessionId === loc.sessionId)) return
-    add({ system: true, to: LOBBY, text: `${p.name} 进入了「${adapter.sessionTitle(loc.sessionId)}」`, ts: Date.now() })
+    add({ system: true, to: LOBBY, text: t('chat.enteredSession', { name: p.name, title: adapter.sessionTitle(loc.sessionId) }), ts: Date.now() })
   })
   // 在线状态变了：左栏的在线点、通讯录、私信标题跟着变
   d.on('peers:changed', () => {

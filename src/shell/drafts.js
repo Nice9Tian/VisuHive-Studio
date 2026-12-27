@@ -1,7 +1,9 @@
+import { t } from '../i18n/index.js'
+
 export const DEFAULT_DRAFTS = [
-  { id: 'seed-product', name: '产品介绍', clipCount: 0, placeholder: true },
-  { id: 'seed-team', name: '团队介绍', clipCount: 0, placeholder: true },
-  { id: 'seed-final', name: '最终版宣传片', clipCount: 0, placeholder: true },
+  { id: 'seed-product', name: t('pc.seed.product'), clipCount: 0, placeholder: true },
+  { id: 'seed-team', name: t('pc.seed.team'), clipCount: 0, placeholder: true },
+  { id: 'seed-final', name: t('pc.seed.final'), clipCount: 0, placeholder: true },
 ]
 
 export function isSeedDraftId(id) {
@@ -32,6 +34,41 @@ export function buildPromptCutProjectsUrl(promptcutBase) {
   return `${base.endsWith('/') ? base : `${base}/`}api/projects`
 }
 
+export function buildPromptCutUrl(
+  promptcutBase,
+  {
+    baseHref = 'http://localhost/',
+    search = '',
+    mobile = false,
+    leftInset = 0,
+    rightInset = 0,
+    theme = null,
+    locale = 'en',
+  } = {},
+) {
+  const base = typeof promptcutBase === 'string' && promptcutBase ? promptcutBase : '/promptcut/'
+  const pageParams = new URLSearchParams(search)
+  const url = new URL(base, baseHref)
+  if (!url.pathname.endsWith('/')) url.pathname += '/'
+  const params = new URLSearchParams()
+  params.set('editor', '')
+  if (mobile) params.set('layout', 'mobile')
+  params.set('embed', 'yj-studio')
+  if (!mobile) params.set('rail', 'right')
+  params.set('chrome', 'host')
+  params.set('skin', 'studio')
+  params.set('leftInset', String(leftInset))
+  params.set('rightInset', String(rightInset))
+  if (theme) params.set('theme', theme)
+  if (locale) params.set('lang', locale)
+  for (const key of ['draft', 'join']) {
+    const val = pageParams.get(key)
+    if (val) params.set(key, val)
+  }
+  const qs = params.toString().replace(/(^|&)editor=(&|$)/, '$1editor$2')
+  return `${url.origin}${url.pathname}?${qs}`
+}
+
 export function normalizeDraftEntry(item, { rejectSeed = false } = {}) {
   if (!item || typeof item !== 'object') return null
   if (item.broken) return null
@@ -56,18 +93,18 @@ export function normalizeDraftEntry(item, { rejectSeed = false } = {}) {
 
 export function normalizeProjectsPayload(payload, { isLiveMode = true } = {}) {
   if (!payload || typeof payload !== 'object' || payload.ok === false) {
-    const msg = typeof payload?.error === 'string' && payload.error.trim() ? payload.error.trim() : 'PromptCut 未连接'
+    const msg = typeof payload?.error === 'string' && payload.error.trim() ? payload.error.trim() : t('pc.notConnected')
     throw new Error(msg)
   }
   if (!Array.isArray(payload.projects)) {
-    throw new Error('Invalid PromptCut projects list')
+    throw new Error(t('pc.err.invalidProjects'))
   }
   return payload.projects.map((item) => normalizeDraftEntry(item, { rejectSeed: isLiveMode })).filter(Boolean)
 }
 
 export async function fetchPromptCutDrafts(promptcutBase, { fetchImpl = globalThis.fetch, isLiveMode = true, signal } = {}) {
   if (typeof fetchImpl !== 'function') {
-    throw new Error('fetch is not available')
+    throw new Error(t('pc.err.fetchUnavailable'))
   }
   const url = buildPromptCutProjectsUrl(promptcutBase)
   const res = await fetchImpl(url, {

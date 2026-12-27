@@ -152,14 +152,14 @@ test('normalizeSessionList normalizes fields and sorts newest first', () => {
 
   assert.equal(list.length, 2)
   assert.equal(list[0].id, 'ses_new')
-  assert.equal(list[0].title, '未命名会话')
-  assert.equal(list[0].updated, '2 分钟前')
+  assert.equal(list[0].title, 'Untitled session')
+  assert.equal(list[0].updated, '2m ago')
   assert.equal(list[0].directory, '/workspace/proj')
   assert.equal(list[0].messageCount, 2)
 
   assert.equal(list[1].id, 'ses_old')
   assert.equal(list[1].title, '旧会话')
-  assert.equal(list[1].updated, '1 小时前')
+  assert.equal(list[1].updated, '1h ago')
   assert.equal(list[1].messageCount, 4)
 })
 
@@ -1402,10 +1402,10 @@ test('mountOpenCodeBridge supports Route A initialTheme, postMessage theme sync,
     // Initial iframe src includes Route A embed params with initialTheme
     assert.equal(frame.src, '/yj-studio/opencode/?embed=yj-studio&skin=studio&theme=dark')
 
-    // "在新标签打开" button opens clean rootUrl WITHOUT embed/skin/theme params
+    // "Open in new tab" button opens clean rootUrl WITHOUT embed/skin/theme params
     const acts = banner.children[1]
     const openBtn = acts.children[1]
-    assert.equal(openBtn.textContent, '在新标签打开')
+    assert.equal(openBtn.textContent, 'Open in new tab')
     openBtn.dispatch('click')
     assert.deepEqual(openedWindows, [
       { url: '/yj-studio/opencode/', target: '_blank', features: 'noopener' },
@@ -1443,10 +1443,10 @@ test('mountOpenCodeBridge supports Route A initialTheme, postMessage theme sync,
     // Titlebar resolution: falls back to [data-session-title] DOM when session isn't in REST list
     assert.equal(titleText.textContent, 'DOM 回退标题')
 
-    // Defaults to '会话' when neither REST nor DOM has a title
+    // Defaults to 'Session' when neither REST nor DOM has a title
     domSessionTitle = ''
     frame.dispatch('load')
-    assert.equal(titleText.textContent, '会话')
+    assert.equal(titleText.textContent, 'Session')
 
     // Prefers REST/SSE session title when session matches
     domSessionTitle = 'DOM 应被覆盖'
